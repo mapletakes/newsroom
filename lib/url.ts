@@ -10,6 +10,7 @@ export type MediaKind =
   | 'twitter'
   | 'tiktok'
   | 'instagram'
+  | 'reddit'
   | 'unknown';
 
 const TRACKING_PARAMS = new Set([
@@ -56,6 +57,12 @@ export function sanitizeShareUrl(raw: string): string {
   }
 }
 
+// Hosts that serve Reddit posts. Not i.redd.it (a bare image file) or Reddit's
+// corporate subdomains, which are ordinary pages.
+function isRedditHost(h: string): boolean {
+  return /^(?:(?:old|new|np|m|i|sh|amp)\.)?reddit\.com$/.test(h) || h === 'redd.it' || h === 'v.redd.it';
+}
+
 export function detectKind(url: string): MediaKind {
   let u: URL;
   try { u = new URL(url); } catch { return 'unknown'; }
@@ -76,6 +83,7 @@ export function detectKind(url: string): MediaKind {
   if (h === 'twitter.com' || h === 'x.com' || h === 'nitter.net') return 'twitter';
   if (h === 'tiktok.com' || h === 'vm.tiktok.com' || h === 'vt.tiktok.com') return 'tiktok';
   if (h === 'instagram.com' || h === 'm.instagram.com' || h === 'instagr.am') return 'instagram';
+  if (isRedditHost(h)) return 'reddit';
   // Everything else is treated as an article candidate
   return 'article';
 }
@@ -117,6 +125,7 @@ export function kindCategory(kind: string): KindCategory {
     case 'twitter':
     case 'tiktok':
     case 'instagram':
+    case 'reddit':
       return 'social';
     case 'article':
       return 'article';
@@ -143,6 +152,8 @@ export function kindTint(kind: string): string {
       return 'tint-tiktok';
     case 'instagram':
       return 'tint-instagram';
+    case 'reddit':
+      return 'tint-reddit';
     default:
       return 'tint-unknown';
   }

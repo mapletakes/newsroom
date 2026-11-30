@@ -57,6 +57,7 @@ export const KIND_LABELS: Record<string, string> = {
   twitter: 'X / Twitter',
   tiktok: 'TikTok',
   instagram: 'Instagram',
+  reddit: 'Reddit',
   unknown: 'Link',
 };
 

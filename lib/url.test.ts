@@ -130,6 +130,16 @@ describe('detectKind', () => {
     expect(detectKind('https://instagr.am/p/abc123/')).toBe('instagram');
   });
 
+  it('classifies Reddit posts, short links, and share links', () => {
+    expect(detectKind('https://www.reddit.com/r/canada/comments/abc123/title/')).toBe('reddit');
+    expect(detectKind('https://www.reddit.com/r/canada/s/Ab12Cd34')).toBe('reddit');
+    expect(detectKind('https://old.reddit.com/r/canada/comments/abc123/')).toBe('reddit');
+    expect(detectKind('https://redd.it/abc123')).toBe('reddit');
+    expect(detectKind('https://v.redd.it/abc123')).toBe('reddit');
+    expect(detectKind('https://notreddit.com/r/canada/comments/abc123')).toBe('article');
+    expect(detectKind('https://i.redd.it/abc123.jpg')).toBe('article');
+  });
+
   it('strips Instagram share params so the same post dedupes', () => {
     expect(normalizeUrl('https://www.instagram.com/p/De05Eaho7nD/?img_index=1&igsh=xyz')).toBe(
       'https://www.instagram.com/p/De05Eaho7nD',
