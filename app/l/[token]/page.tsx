@@ -1,3 +1,4 @@
+import { thumbSrc } from '@/lib/thumb';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { supabaseAdmin } from '@/lib/supabase';
@@ -91,7 +92,7 @@ export default async function SharedListPage({ params }: { params: Promise<{ tok
             <article key={item.id} className={cn(kindTint(item.kind), 'card-paper p-4 flex gap-3')}>
               {item.thumbnail_url && (
                 <img
-                  src={item.thumbnail_url}
+                  src={thumbSrc('l', item.id, item.thumbnail_url)}
                   alt=""
                   className="shrink-0 w-28 h-[4.5rem] object-cover border border-ink/20"
                   loading="lazy"

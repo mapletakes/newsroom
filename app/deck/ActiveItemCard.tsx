@@ -8,6 +8,7 @@
 // comes in as a prop instead. Split out of DeckView.tsx as a structural
 // move only; no rendered output changed.
 
+import { thumbSrc } from '@/lib/thumb';
 import type { Submission } from '@/components/SubmissionCard';
 import { extractYouTubeId, formatDuration, formatDate, formatClock } from '@/lib/url';
 import { ArchiveButton } from '@/components/ArchiveButton';
@@ -154,7 +155,7 @@ export function ActiveItemCard({
 
       {active.kind === 'article' && active.thumbnail_url && (
         <img
-          src={active.thumbnail_url}
+          src={thumbSrc('s', active.id, active.thumbnail_url)}
           alt=""
           className="max-w-3xl border border-ink/20 mb-6"
         />

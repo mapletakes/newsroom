@@ -5,6 +5,8 @@ import {
   sessionLogin,
   signOAuthState,
   isLinkState,
+  linkStateIsFor,
+  stateMatchesCookie,
   verifyOAuthState,
   verifyOAuthStateDetailed,
   type Session,
@@ -150,10 +152,28 @@ describe('OAuth state sign/verify', () => {
   });
 });
 
+describe('OAuth state browser binding', () => {
+  it('only accepts the state this browser was given', () => {
+    const mine = signOAuthState();
+    expect(stateMatchesCookie(mine, mine)).toBe(true);
+    expect(stateMatchesCookie(mine, signOAuthState())).toBe(false);
+    expect(stateMatchesCookie(mine, 'short')).toBe(false);
+    expect(stateMatchesCookie(mine, undefined)).toBe(false);
+    expect(stateMatchesCookie(mine, '')).toBe(false);
+  });
+});
+
 describe('link-flavoured OAuth state', () => {
+  it('belongs to the account that started the link', () => {
+    const link = signOAuthState({ linkAccountId: 'acct-1' });
+    expect(linkStateIsFor(link, 'acct-1')).toBe(true);
+    expect(linkStateIsFor(link, 'acct-2')).toBe(false);
+    expect(linkStateIsFor(signOAuthState(), 'acct-1')).toBe(false);
+  });
+
   it('a plain state is not a link state, a link state is, and both still verify', () => {
     const plain = signOAuthState();
-    const link = signOAuthState({ link: true });
+    const link = signOAuthState({ linkAccountId: 'acct-1' });
     expect(verifyOAuthState(plain)).toBe(true);
     expect(verifyOAuthState(link)).toBe(true);
     expect(isLinkState(plain)).toBe(false);

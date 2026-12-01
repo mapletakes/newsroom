@@ -1,5 +1,6 @@
 'use client';
 
+import { thumbSrc } from '@/lib/thumb';
 import { formatDuration, formatDate, formatDateTime, relativeTime, kindTint } from '@/lib/url';
 import { cn } from '@/lib/utils';
 import { Card } from './ui/card';
@@ -111,7 +112,7 @@ export function SubmissionCard({
       <article aria-busy={pending}>
       {s.thumbnail_url && (
         <img
-          src={s.thumbnail_url}
+          src={thumbSrc('s', s.id, s.thumbnail_url)}
           alt=""
           className={`${compact ? 'w-24 h-16' : 'w-24 h-16 sm:w-40 sm:h-24'} object-cover border border-ink/20 shrink-0`}
           loading="lazy"

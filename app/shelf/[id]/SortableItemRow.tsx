@@ -6,6 +6,7 @@
 // props. Split out of ShelfDetailView.tsx as a structural move only, no
 // rendered output changed.
 
+import { thumbSrc } from '@/lib/thumb';
 import { useState } from 'react';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
@@ -71,7 +72,7 @@ export function SortableItemRow({
       >
         {item.thumbnail_url && (
           <img
-            src={item.thumbnail_url}
+            src={thumbSrc('l', item.id, item.thumbnail_url)}
             alt=""
             className="shrink-0 w-28 h-[4.5rem] object-cover border border-ink/20"
             loading="lazy"

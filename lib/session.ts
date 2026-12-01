@@ -103,13 +103,47 @@ export async function getApprovedSession(): Promise<Session | null> {
   return session;
 }
 
-/** `link` marks the state as "attach this Twitch account to the signed-in
- *  email account" rather than "sign in with Twitch". The flag rides in the
- *  nonce so the existing signature covers it (it can't be flipped in transit),
- *  and the callback only honours it after verifying the state. */
-export function signOAuthState(opts: { link?: boolean } = {}): string {
+/** Holds the state in the browser that started the sign-in. The callback only
+ *  accepts a state that matches it: the signature alone proves we minted the
+ *  state, not who for, and an attacker can always get one minted for
+ *  themselves and hand the finished callback link to someone else. */
+export const OAUTH_STATE_COOKIE = 'newsroom_oauth_state';
+
+const OAUTH_STATE_TTL_MS = 1_800_000; // 30 min
+
+export function buildOAuthStateCookie(state: string) {
+  return {
+    name: OAUTH_STATE_COOKIE,
+    value: state,
+    options: {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax' as const, // must survive the redirect back from Twitch
+      path: '/api/twitch',
+      maxAge: OAUTH_STATE_TTL_MS / 1000,
+    },
+  };
+}
+
+/** Whether the state Twitch sent back is the one this browser was given. */
+export function stateMatchesCookie(state: string, cookie: string | undefined): boolean {
+  if (!cookie) return false;
+  const a = Buffer.from(state);
+  const b = Buffer.from(cookie);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const accountTag = (accountId: string) =>
+  crypto.createHash('sha256').update(accountId).digest('hex').slice(0, 32);
+
+/** `linkAccountId` marks the state as "attach this Twitch account to THIS
+ *  signed-in email account" rather than "sign in with Twitch". The mark rides
+ *  in the nonce so the existing signature covers it (it can't be changed in
+ *  transit), and the callback only honours it after verifying the state. */
+export function signOAuthState(opts: { linkAccountId?: string } = {}): string {
   const ts = Date.now().toString(36);
-  const nonce = crypto.randomBytes(8).toString('hex') + (opts.link ? 'L' : 'N');
+  const nonce =
+    crypto.randomBytes(16).toString('hex') + (opts.linkAccountId ? `L${accountTag(opts.linkAccountId)}` : 'N');
   const payload = `${ts}.${nonce}`;
   const sig = sign(payload);
   return `${payload}.${sig}`;
@@ -118,7 +152,12 @@ export function signOAuthState(opts: { link?: boolean } = {}): string {
 /** Whether a state was minted for linking. Only meaningful AFTER the state has
  *  passed verifyOAuthState — it doesn't check the signature itself. */
 export function isLinkState(state: string): boolean {
-  return state.split('.')[1]?.endsWith('L') ?? false;
+  return state.split('.')[1]?.includes('L') ?? false;
+}
+
+/** Whether a link state was minted for this account. Same caveat as isLinkState. */
+export function linkStateIsFor(state: string, accountId: string): boolean {
+  return state.split('.')[1]?.endsWith(`L${accountTag(accountId)}`) ?? false;
 }
 
 export function verifyOAuthState(state: string): boolean {
@@ -138,7 +177,7 @@ export function verifyOAuthStateDetailed(state: string): {
   const age = Date.now() - parseInt(ts, 36);
   // Allow small negative skew across regions; reject anything clearly from the future.
   if (age < -30_000) return { valid: false, reason: 'future', ageMs: age };
-  if (age >= 1_800_000) return { valid: false, reason: 'expired', ageMs: age }; // 30 min
+  if (age >= OAUTH_STATE_TTL_MS) return { valid: false, reason: 'expired', ageMs: age }; // 30 min
   return { valid: true, reason: 'ok', ageMs: age };
 }
 

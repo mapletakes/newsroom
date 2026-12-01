@@ -2,7 +2,16 @@ import { NextRequest, NextResponse } from 'next/server';
 import { exchangeCode, fetchTwitchUser } from '@/lib/twitch-oauth';
 import { createChatSubscription } from '@/lib/twitch-eventsub';
 import { supabaseAdmin } from '@/lib/supabase';
-import { buildSessionCookie, getSession, isLinkState, verifyOAuthStateDetailed } from '@/lib/session';
+import {
+  OAUTH_STATE_COOKIE,
+  buildOAuthStateCookie,
+  buildSessionCookie,
+  getSession,
+  isLinkState,
+  linkStateIsFor,
+  stateMatchesCookie,
+  verifyOAuthStateDetailed,
+} from '@/lib/session';
 import { linkTwitchToStream, syncModeratorRows } from '@/lib/twitch-link';
 import { requireApproval } from '@/lib/admin';
 import { encryptSecret } from '@/lib/crypto';
@@ -27,10 +36,14 @@ export async function GET(req: NextRequest) {
   const code = req.nextUrl.searchParams.get('code');
   const state = req.nextUrl.searchParams.get('state');
   const stateCheck = state ? verifyOAuthStateDetailed(state) : { valid: false, reason: 'bad-parts' as const };
-  if (!code || !state || !stateCheck.valid) {
+  // The state must also be the one THIS browser was given when it started, or
+  // someone else's half-finished sign-in could be completed here.
+  const sameBrowser = !!state && stateMatchesCookie(state, req.cookies.get(OAUTH_STATE_COOKIE)?.value);
+  if (!code || !state || !stateCheck.valid || !sameBrowser) {
     console.error('OAuth state check failed:', {
       hasCode: !!code,
       hasState: !!state,
+      sameBrowser,
       reason: stateCheck.reason,
       ageMs: 'ageMs' in stateCheck ? stateCheck.ageMs : undefined,
     });
@@ -60,6 +73,13 @@ export async function GET(req: NextRequest) {
     // otherwise this is an ordinary Twitch sign-in and falls through.
     if (isLinkState(state)) {
       const current = await getSession();
+      // Signed in as a different account than the one that asked to link.
+      if (current && !linkStateIsFor(state, current.accountId)) {
+        return new NextResponse(null, {
+          status: 302,
+          headers: { Location: new URL('/login?error=state', req.url).toString() },
+        });
+      }
       if (current && current.role === 'streamer' && !current.twitchUserId) {
         return await handleLink(req, sb, current, tokens, user);
       }
@@ -151,6 +171,7 @@ export async function GET(req: NextRequest) {
       headers: { Location: new URL(dest, req.url).toString() },
     });
     response.cookies.set(session.name, session.value, session.options);
+    clearOAuthState(response);
     return response;
   } catch (err) {
     console.error(err);
@@ -202,5 +223,12 @@ async function handleLink(
   });
   const response = back('twitch=linked');
   response.cookies.set(session.name, session.value, session.options);
+  clearOAuthState(response);
   return response;
+}
+
+// Each state is good for one completed sign-in.
+function clearOAuthState(response: NextResponse) {
+  const cookie = buildOAuthStateCookie('');
+  response.cookies.set(cookie.name, '', { ...cookie.options, maxAge: 0 });
 }

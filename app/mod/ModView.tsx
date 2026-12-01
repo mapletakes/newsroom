@@ -1,5 +1,6 @@
 'use client';
 
+import { thumbSrc } from '@/lib/thumb';
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { toast } from 'sonner';
@@ -409,7 +410,7 @@ export function ModView({
           <>
             {nowPlaying.thumbnail_url && (
               <img
-                src={nowPlaying.thumbnail_url}
+                src={thumbSrc('s', nowPlaying.id, nowPlaying.thumbnail_url)}
                 alt=""
                 className="hidden sm:block shrink-0 w-12 h-8 object-cover border border-ink/20"
               />

@@ -5,6 +5,7 @@
 // DeckView.tsx (which had grown past 1900 lines) as a structural move only;
 // no rendered output changed.
 
+import { thumbSrc } from '@/lib/thumb';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import type { Submission } from '@/components/SubmissionCard';
@@ -92,7 +93,7 @@ export function SortableQueueItem({
           <div className="flex gap-3">
             {s.thumbnail_url && (
               <img
-                src={s.thumbnail_url}
+                src={thumbSrc('s', s.id, s.thumbnail_url)}
                 alt=""
                 loading="lazy"
                 className="shrink-0 w-28 h-[4.5rem] object-cover border border-ink/20"
