@@ -17,14 +17,15 @@ type Guarded =
   | { ok: false; response: NextResponse };
 
 /** Signed in as the streamer or a current mod, channel approved, module on.
- *  Edits are open to all of them, and rate limited per person. */
-export async function requireRaids(opts: { write?: boolean } = {}): Promise<Guarded> {
+ *  Edits are open to all of them. `rateLimit` counts the request against the
+ *  person's raids budget: every edit, and the picker (it asks Twitch). */
+export async function requireRaids(opts: { rateLimit?: boolean } = {}): Promise<Guarded> {
   const session = await getApprovedSession();
   if (!session) return { ok: false, response: reply({ error: 'unauthenticated' }, 401) };
   const sb = supabaseAdmin();
   const access = await getRaidsAccess(sb, session);
   if (!access.ok) return { ok: false, response: reply({ error: access.reason }, 403) };
-  if (opts.write) {
+  if (opts.rateLimit) {
     const limit = await checkRateLimit('raids', hashKey(`${session.streamId}:${session.accountId}`));
     if (!limit.ok) return { ok: false, response: reply({ error: 'rate-limited' }, 429) };
   }

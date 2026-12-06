@@ -1,6 +1,6 @@
 // Browser-side calls to the raids API.
 
-import type { RaidChannel, RaidDirectory, RaidTag, TagColor } from '@/lib/raids-shared';
+import type { PickerResult, RaidChannel, RaidDirectory, RaidTag, TagColor } from '@/lib/raids-shared';
 
 const ERRORS: Record<string, string> = {
   duplicate: 'There’s already a tag with that name.',
@@ -44,3 +44,9 @@ export const updateTag = (id: string, patch: { name?: string; color?: TagColor |
   call<RaidTag>(`/api/raids/tags/${encodeURIComponent(id)}`, 'PATCH', patch);
 
 export const deleteTag = (id: string) => call<{ ok: true }>(`/api/raids/tags/${encodeURIComponent(id)}`, 'DELETE');
+
+export const fetchPicker = (tagIds: string[], cooldownDays: number) => {
+  const u = new URLSearchParams({ cooldown: String(cooldownDays) });
+  if (tagIds.length > 0) u.set('tags', tagIds.join(','));
+  return call<PickerResult>(`/api/raids/pick?${u}`, 'GET');
+};

@@ -10,12 +10,13 @@ import type { RaidsStatus } from '@/lib/raids-shared';
 import { useRealtimeChannel } from '@/lib/use-realtime-channel';
 import { RaidChannels } from './RaidChannels';
 import { RaidLog } from './RaidLog';
+import { RaidPicker } from './RaidPicker';
 import { fetchDirectory } from './raids-api';
 
 // Backstop for a dropped realtime subscription; pings are the normal path.
 const POLL_MS = 60_000;
 
-type Tab = 'log' | 'channels';
+type Tab = 'log' | 'channels' | 'pick';
 
 export function RaidsView({
   streamId,
@@ -41,6 +42,8 @@ export function RaidsView({
   useRealtimeChannel(`raids:${streamId}`, () => {
     queryClient.invalidateQueries({ queryKey: queryKeys.raids() });
     queryClient.invalidateQueries({ queryKey: queryKeys.raidDirectory() });
+    // A raid out or a tag change can change who the picker should offer.
+    queryClient.invalidateQueries({ queryKey: queryKeys.raidPicker() });
   });
 
   return (
@@ -72,6 +75,7 @@ export function RaidsView({
             [
               ['log', 'Log'],
               ['channels', 'Channels'],
+              ['pick', 'Pick a raid'],
             ] as const
           ).map(([key, label]) => (
             <Button
@@ -92,7 +96,9 @@ export function RaidsView({
 
         {directory.error && <p className="text-rust">{(directory.error as Error).message}</p>}
 
-        {tab === 'log' ? <RaidLog tags={directory.data?.tags ?? []} /> : <RaidChannels directory={directory.data} />}
+        {tab === 'log' && <RaidLog tags={directory.data?.tags ?? []} />}
+        {tab === 'channels' && <RaidChannels directory={directory.data} />}
+        {tab === 'pick' && <RaidPicker tags={directory.data?.tags ?? []} />}
       </main>
     </div>
   );

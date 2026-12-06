@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { cleanTagName, cleanTwitchLogin, viewChannels, type RaidChannel } from './raids-shared';
+import {
+  cleanTagName,
+  cleanTwitchLogin,
+  eligibleChannels,
+  pickWeight,
+  viewChannels,
+  weightedPick,
+  type RaidChannel,
+} from './raids-shared';
 
 describe('cleanTagName', () => {
   it('trims and collapses spaces', () => {
@@ -73,5 +81,61 @@ describe('viewChannels', () => {
     const copy = [...channels];
     viewChannels(channels, { tag: null, query: '', sort: 'most-out' });
     expect(channels).toEqual(copy);
+  });
+});
+
+describe('eligibleChannels', () => {
+  const now = Date.parse('2026-12-10T00:00:00.000Z');
+  const cs = [
+    channel({ login: 'cats', tagIds: ['animals'], lastOutAt: '2026-12-08T00:00:00.000Z' }), // 2 days ago
+    channel({ login: 'dogs', tagIds: ['animals'], lastOutAt: '2026-11-20T00:00:00.000Z' }), // 20 days ago
+    channel({ login: 'birds', tagIds: ['animals'], noSuggest: true }),
+    channel({ login: 'fresh', tagIds: ['animals', 'music'] }),
+    channel({ login: 'beats', tagIds: ['music'] }),
+  ];
+
+  it('keeps tag matches that are suggestable and past the cooldown', () => {
+    const r = eligibleChannels(cs, { tagIds: ['animals'], cooldownDays: 7, now });
+    expect(names(r.eligible)).toEqual(['dogs', 'fresh']);
+    expect(r.matched).toBe(4);
+    expect(r.skipped).toEqual({ noSuggest: 1, cooldown: 1 });
+  });
+
+  it('matches any of several tags, or everyone with none', () => {
+    expect(eligibleChannels(cs, { tagIds: ['music'], cooldownDays: 7, now }).matched).toBe(2);
+    expect(eligibleChannels(cs, { tagIds: [], cooldownDays: 7, now }).matched).toBe(5);
+  });
+
+  it('lets a zero cooldown through everything but do-not-suggest', () => {
+    expect(names(eligibleChannels(cs, { tagIds: [], cooldownDays: 0, now }).eligible)).toEqual([
+      'cats',
+      'dogs',
+      'fresh',
+      'beats',
+    ]);
+  });
+});
+
+describe('pickWeight and weightedPick', () => {
+  const now = Date.parse('2026-12-10T00:00:00.000Z');
+
+  it('weighs by days since our last raid, capped, with never-raided as a month', () => {
+    expect(pickWeight(null, now)).toBe(30);
+    expect(pickWeight('2026-12-09T00:00:00.000Z', now)).toBe(1);
+    expect(pickWeight('2026-11-30T00:00:00.000Z', now)).toBe(10);
+    expect(pickWeight('2025-01-01T00:00:00.000Z', now)).toBe(90);
+    expect(pickWeight('2026-12-09T23:00:00.000Z', now)).toBe(1);
+  });
+
+  it('chooses in proportion to weight', () => {
+    const items = [
+      { id: 'a', weight: 1 },
+      { id: 'b', weight: 3 },
+    ];
+    expect(weightedPick(items, 0)?.id).toBe('a');
+    expect(weightedPick(items, 0.24)?.id).toBe('a');
+    expect(weightedPick(items, 0.26)?.id).toBe('b');
+    expect(weightedPick(items, 0.9999)?.id).toBe('b');
+    expect(weightedPick([], 0.5)).toBeNull();
   });
 });

@@ -24,10 +24,11 @@ import { TagManager } from './TagManager';
 
 const times = (n: number) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n.toLocaleString()} times`);
 
-function Avatar({ channel }: { channel: RaidChannel }) {
+export function Avatar({ channel, large }: { channel: RaidChannel; large?: boolean }) {
+  const size = large ? 'w-16 h-16' : 'w-9 h-9';
   if (!channel.profileImageUrl) {
     return (
-      <span className="w-9 h-9 shrink-0 bg-ink/10 flex items-center justify-center font-mono text-sm text-ink/50">
+      <span className={`${size} shrink-0 bg-ink/10 flex items-center justify-center font-mono text-sm text-ink/50`}>
         {channel.displayName.slice(0, 1).toUpperCase()}
       </span>
     );
@@ -38,11 +39,11 @@ function Avatar({ channel }: { channel: RaidChannel }) {
     <img
       src={channel.profileImageUrl}
       alt=""
-      width={36}
-      height={36}
+      width={large ? 64 : 36}
+      height={large ? 64 : 36}
       loading="lazy"
       referrerPolicy="no-referrer"
-      className="w-9 h-9 shrink-0 object-cover"
+      className={`${size} shrink-0 object-cover`}
     />
   );
 }

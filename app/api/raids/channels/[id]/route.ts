@@ -8,7 +8,7 @@ type Ctx = { params: Promise<{ id: string }> };
 
 // Notes, "don't suggest", and the channel's whole tag set.
 export async function PATCH(req: NextRequest, { params }: Ctx) {
-  const guard = await requireRaids({ write: true });
+  const guard = await requireRaids({ rateLimit: true });
   if (!guard.ok) return guard.response;
   const { id } = await params;
   const body = await req.json().catch(() => null);
@@ -21,7 +21,7 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
 
 // Only channels added by hand and never raided.
 export async function DELETE(_req: NextRequest, { params }: Ctx) {
-  const guard = await requireRaids({ write: true });
+  const guard = await requireRaids({ rateLimit: true });
   if (!guard.ok) return guard.response;
   const { id } = await params;
   const { sb, session } = guard;

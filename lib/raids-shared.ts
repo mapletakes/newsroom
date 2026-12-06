@@ -167,3 +167,72 @@ export function viewChannels(
     return d !== 0 && !Number.isNaN(d) ? d : byName(a, b);
   });
 }
+
+// ── Raid picker ────────────────────────────────────────────────
+
+export const DEFAULT_COOLDOWN_DAYS = 7;
+export const MAX_COOLDOWN_DAYS = 90;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Why a tag-matching channel isn't a candidate. Live status is checked
+ *  after these, on the server. */
+export type PickSkips = { noSuggest: number; cooldown: number };
+
+/**
+ * Channels that could be suggested: any of `tagIds` (every channel when
+ * empty), not marked "don't suggest", and not raided by us within the
+ * cooldown. Channels never raided by us are always eligible.
+ */
+export function eligibleChannels<T extends Pick<RaidChannel, 'tagIds' | 'noSuggest' | 'lastOutAt'>>(
+  channels: T[],
+  opts: { tagIds: string[]; cooldownDays: number; now: number },
+): { eligible: T[]; matched: number; skipped: PickSkips } {
+  const cutoff = opts.now - opts.cooldownDays * DAY_MS;
+  const skipped: PickSkips = { noSuggest: 0, cooldown: 0 };
+  const eligible: T[] = [];
+  let matched = 0;
+  for (const c of channels) {
+    if (opts.tagIds.length > 0 && !c.tagIds.some((t) => opts.tagIds.includes(t))) continue;
+    matched++;
+    if (c.noSuggest) skipped.noSuggest++;
+    else if (c.lastOutAt && Date.parse(c.lastOutAt) > cutoff) skipped.cooldown++;
+    else eligible.push(c);
+  }
+  return { eligible, matched, skipped };
+}
+
+/** How much more often a channel comes up: one point per day since we last
+ *  raided them (capped at 90), and a channel we've never raided counts as a
+ *  month. Nobody drops to zero. */
+export function pickWeight(lastOutAt: string | null, now: number): number {
+  if (!lastOutAt) return 30;
+  const days = (now - Date.parse(lastOutAt)) / DAY_MS;
+  return Math.min(90, Math.max(1, days));
+}
+
+/** A weighted random choice. `rand` is a number in [0, 1). */
+export function weightedPick<T extends { weight: number }>(items: T[], rand: number): T | null {
+  const total = items.reduce((sum, i) => sum + Math.max(0, i.weight), 0);
+  if (items.length === 0 || total <= 0) return null;
+  let r = rand * total;
+  for (const item of items) {
+    r -= Math.max(0, item.weight);
+    if (r < 0) return item;
+  }
+  return items[items.length - 1];
+}
+
+export type LiveCandidate = {
+  channel: RaidChannel;
+  live: { category: string | null; title: string | null; viewers: number; startedAt: string | null };
+  weight: number;
+};
+
+export type PickerResult = {
+  candidates: LiveCandidate[];
+  /** Channels with a chosen tag (all channels with none chosen). */
+  matched: number;
+  skipped: PickSkips & { offline: number };
+  checkedAt: string;
+};

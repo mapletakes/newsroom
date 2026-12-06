@@ -6,7 +6,7 @@ import { cleanTagName, isTagColor } from '@/lib/raids-shared';
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
-  const guard = await requireRaids({ write: true });
+  const guard = await requireRaids({ rateLimit: true });
   if (!guard.ok) return guard.response;
   const body = await req.json().catch(() => ({}));
   const name = cleanTagName(body?.name);

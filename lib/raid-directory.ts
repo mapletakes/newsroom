@@ -33,10 +33,10 @@ export const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID
 // Plenty for one streamer's raid history; the page filters and sorts locally.
 const DIRECTORY_LIMIT = 2000;
 
-const CHANNEL_COLUMNS =
+export const CHANNEL_COLUMNS =
   'id, login, display_name, profile_image_url, notes, no_suggest, last_category, added_by, times_raided_out, last_raided_out_at, times_raided_in, last_raided_in_at, raid_channel_tags(tag_id)';
 
-type ChannelRow = {
+export type ChannelRow = {
   id: string;
   login: string;
   display_name: string;

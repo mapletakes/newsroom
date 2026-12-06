@@ -36,4 +36,9 @@ export const queryKeys = {
     filter === undefined ? (['raids'] as const) : (['raids', filter, tag ?? 'any'] as const),
   // The raid channel directory and the channel's tag list.
   raidDirectory: () => ['raid-directory'] as const,
+  // Live candidates for the raid picker, per tag set and cooldown.
+  raidPicker: (tagIds?: string[], cooldownDays?: number) =>
+    tagIds === undefined
+      ? (['raid-picker'] as const)
+      : (['raid-picker', [...tagIds].sort().join(','), cooldownDays ?? null] as const),
 };

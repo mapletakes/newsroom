@@ -9,7 +9,7 @@ type Ctx = { params: Promise<{ id: string }> };
 
 // Rename or recolour.
 export async function PATCH(req: NextRequest, { params }: Ctx) {
-  const guard = await requireRaids({ write: true });
+  const guard = await requireRaids({ rateLimit: true });
   if (!guard.ok) return guard.response;
   const { id } = await params;
   const body = await req.json().catch(() => ({}));
@@ -32,7 +32,7 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
 
 // Takes the tag off every channel that had it.
 export async function DELETE(_req: NextRequest, { params }: Ctx) {
-  const guard = await requireRaids({ write: true });
+  const guard = await requireRaids({ rateLimit: true });
   if (!guard.ok) return guard.response;
   const { id } = await params;
   const { sb, session } = guard;

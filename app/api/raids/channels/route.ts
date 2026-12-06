@@ -18,7 +18,7 @@ export async function GET() {
 
 // Adds a channel by Twitch username, before it's ever been raided.
 export async function POST(req: NextRequest) {
-  const guard = await requireRaids({ write: true });
+  const guard = await requireRaids({ rateLimit: true });
   if (!guard.ok) return guard.response;
   const body = await req.json().catch(() => ({}));
   const login = cleanTwitchLogin(body?.login);
