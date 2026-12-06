@@ -228,6 +228,7 @@ export function DeckMobile({
   modStatusEnabled,
   raffleEnabled = false,
   suspiciousLogEnabled = false,
+  raidsEnabled = false,
   streamControlEnabled = false,
   discordWebhookConfigured = false,
   canSetNowPlaying = false,
@@ -261,6 +262,7 @@ export function DeckMobile({
   modStatusEnabled: boolean;
   raffleEnabled?: boolean;
   suspiciousLogEnabled?: boolean;
+  raidsEnabled?: boolean;
   /** Show the Stream Control link: the module is on and this person may use
    *  the panel. The Relay link is the streamer's alone (never curateOnly). */
   streamControlEnabled?: boolean;
@@ -358,6 +360,9 @@ export function DeckMobile({
               <DropdownMenuItem asChild><Link href="/archives">Archives</Link></DropdownMenuItem>
               {suspiciousLogEnabled && (
                 <DropdownMenuItem asChild><Link href="/suspicious-log">Suspicious Log</Link></DropdownMenuItem>
+              )}
+              {raidsEnabled && (
+                <DropdownMenuItem asChild><Link href="/raids">Raids</Link></DropdownMenuItem>
               )}
               {streamControlEnabled && (
                 <DropdownMenuItem asChild><Link href="/stream-control">Stream Control</Link></DropdownMenuItem>

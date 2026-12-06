@@ -10,8 +10,10 @@ import {
   classifyDedupOutcome,
   isSuspiciousSubscription,
   CHAT_MESSAGE_SUBSCRIPTION,
+  RAID_SUBSCRIPTION,
 } from '@/lib/twitch-eventsub';
 import { recordSuspiciousEvent, markSuspiciousLogRevoked } from '@/lib/suspicious-log';
+import { enrichRaid, markRaidsRevoked, recordRaidEvent } from '@/lib/raids';
 import { supabaseAdmin } from '@/lib/supabase';
 import { extractUrlsFromMessage } from '@/lib/url';
 import { submitUrlToQueue } from '@/lib/submit-url';
@@ -140,6 +142,9 @@ export async function POST(req: NextRequest) {
         body.subscription?.status,
       );
     }
+    if (body.subscription?.type === RAID_SUBSCRIPTION) {
+      await markRaidsRevoked(supabaseAdmin(), body.subscription?.condition);
+    }
     return new NextResponse(null, { status: 204 });
   }
 
@@ -166,6 +171,21 @@ export async function POST(req: NextRequest) {
       sentAt: msgTs,
     });
     return new NextResponse(null, { status: outcome === 'failed' ? 500 : 204 });
+  }
+  // A raid is stored before answering, like the suspicious log: Twitch has no
+  // way to fetch a missed one later. The category lookup and the page ping
+  // happen after.
+  if (subscriptionType === RAID_SUBSCRIPTION) {
+    const outcome = await recordRaidEvent(sb, {
+      condition: body.subscription?.condition,
+      event,
+      deliveryId: msgId,
+      sentAt: msgTs,
+    });
+    if (outcome.kind === 'stored') {
+      waitUntil(enrichRaid(sb, outcome).catch((err) => console.error('background enrichRaid failed:', err)));
+    }
+    return new NextResponse(null, { status: outcome.kind === 'failed' ? 500 : 204 });
   }
   if (subscriptionType !== CHAT_MESSAGE_SUBSCRIPTION) {
     return new NextResponse(null, { status: 204 });

@@ -13,6 +13,11 @@ vi.mock('@/lib/suspicious-log', () => ({
   recordSuspiciousEvent: vi.fn(async () => 'stored'),
   markSuspiciousLogRevoked: vi.fn(async () => {}),
 }));
+vi.mock('@/lib/raids', () => ({
+  recordRaidEvent: vi.fn(async () => ({ kind: 'stored', streamId: 's1', raidId: 'r1', channelId: 'c1', otherUserId: '200' })),
+  enrichRaid: vi.fn(async () => {}),
+  markRaidsRevoked: vi.fn(async () => {}),
+}));
 vi.mock('@/lib/submit-url', () => ({ submitUrlToQueue: vi.fn(async () => {}) }));
 vi.mock('@/lib/submit-question', () => ({
   matchQuestionCommand: vi.fn(() => null),
@@ -43,6 +48,8 @@ vi.mock('@/lib/supabase', () => ({
 
 import { markSuspiciousLogRevoked, recordSuspiciousEvent } from '@/lib/suspicious-log';
 import { submitUrlToQueue } from '@/lib/submit-url';
+import { enrichRaid, markRaidsRevoked, recordRaidEvent } from '@/lib/raids';
+import { waitUntil } from '@vercel/functions';
 import { handleRaffleEntry } from '@/lib/raffle';
 import { POST } from './route';
 
@@ -138,6 +145,56 @@ describe('POST /api/twitch/eventsub', () => {
     await deliver('revocation', {
       subscription: { id: 'sub-2', type: 'channel.chat.message', status: 'authorization_revoked' },
     });
+    expect(markSuspiciousLogRevoked).not.toHaveBeenCalled();
+  });
+
+  const raid = {
+    subscription: { type: 'channel.raid', condition: { to_broadcaster_user_id: '100' } },
+    event: {
+      from_broadcaster_user_id: '200',
+      from_broadcaster_user_login: 'friend',
+      from_broadcaster_user_name: 'Friend',
+      to_broadcaster_user_id: '100',
+      to_broadcaster_user_login: 'me',
+      to_broadcaster_user_name: 'Me',
+      viewers: 42,
+    },
+  };
+
+  it('stores a raid, then looks up its details after answering', async () => {
+    const res = await deliver('notification', raid);
+
+    expect(res.status).toBe(204);
+    expect(recordRaidEvent).toHaveBeenCalledWith(expect.anything(), {
+      condition: raid.subscription.condition,
+      event: raid.event,
+      deliveryId: 'delivery-1',
+      sentAt: TIMESTAMP,
+    });
+    expect(waitUntil).toHaveBeenCalledTimes(1);
+    expect(enrichRaid).toHaveBeenCalledTimes(1);
+    expect(submitUrlToQueue).not.toHaveBeenCalled();
+    expect(handleRaffleEntry).not.toHaveBeenCalled();
+  });
+
+  it('asks Twitch to retry a raid that could not be stored', async () => {
+    vi.mocked(recordRaidEvent).mockResolvedValueOnce({ kind: 'failed' });
+    expect((await deliver('notification', raid)).status).toBe(500);
+    expect(enrichRaid).not.toHaveBeenCalled();
+  });
+
+  it('does nothing more for a duplicate raid delivery', async () => {
+    vi.mocked(recordRaidEvent).mockResolvedValueOnce({ kind: 'duplicate' });
+    expect((await deliver('notification', raid)).status).toBe(204);
+    expect(enrichRaid).not.toHaveBeenCalled();
+  });
+
+  it('records when Twitch revokes a raid subscription', async () => {
+    const condition = { from_broadcaster_user_id: '100' };
+    await deliver('revocation', {
+      subscription: { id: 'sub-3', type: 'channel.raid', status: 'user_removed', condition },
+    });
+    expect(markRaidsRevoked).toHaveBeenCalledWith(expect.anything(), condition);
     expect(markSuspiciousLogRevoked).not.toHaveBeenCalled();
   });
 });

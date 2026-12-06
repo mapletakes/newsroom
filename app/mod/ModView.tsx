@@ -65,6 +65,7 @@ export function ModView({
   modStatusEnabled = false,
   raffleEnabled = false,
   suspiciousLogEnabled = false,
+  raidsEnabled = false,
   streamControl = false,
 }: {
   channel: string;
@@ -80,6 +81,7 @@ export function ModView({
   modStatusEnabled?: boolean;
   raffleEnabled?: boolean;
   suspiciousLogEnabled?: boolean;
+  raidsEnabled?: boolean;
   /** Stream control is on and this person may use it (any grant, or the
    *  streamer). */
   streamControl?: boolean;
@@ -387,6 +389,7 @@ export function ModView({
             <Link href="/shelf" className="underline hover:text-rust">Shelf</Link>
             <Link href="/archives" className="underline hover:text-rust">Archives</Link>
             {suspiciousLogEnabled && <Link href="/suspicious-log" className="underline hover:text-rust">Suspicious Log</Link>}
+            {raidsEnabled && <Link href="/raids" className="underline hover:text-rust">Raids</Link>}
             {streamControl && <Link href="/stream-control" className="underline hover:text-rust">Stream Control</Link>}
             {/* Questions and Mod status are reached via the rail above, not a
                 header link — see the DeckRail block's comment. */}

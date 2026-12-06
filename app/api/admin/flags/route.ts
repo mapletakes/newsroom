@@ -5,6 +5,8 @@ import { isAdmin, isChannelModuleKey } from '@/lib/admin';
 import { streamHasChat } from '@/lib/chat';
 import { logAdminAction } from '@/lib/audit';
 import { connectSuspiciousLog, disconnectSuspiciousLog, type SuspiciousLogStatus } from '@/lib/suspicious-log';
+import { connectRaids, disconnectRaids } from '@/lib/raids';
+import type { RaidsStatus } from '@/lib/raids-shared';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,14 +37,25 @@ export async function POST(req: NextRequest) {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   await logAdminAction(sb, session, 'flag', streamId, { flag, enabled });
 
-  // The one module that needs its own Twitch subscriptions.
+  // The modules that need their own Twitch subscriptions.
   let logStatus: SuspiciousLogStatus | undefined;
-  if (flag === 'suspicious_log_enabled') {
+  let raidsStatus: RaidsStatus | undefined;
+  if (flag === 'suspicious_log_enabled' || flag === 'raids_enabled') {
     const { data: stream } = await sb.from('streams').select('id, twitch_user_id').eq('id', streamId).maybeSingle();
     if (stream?.twitch_user_id) {
-      logStatus = enabled ? await connectSuspiciousLog(sb, stream) : await disconnectSuspiciousLog(sb, stream);
+      if (flag === 'suspicious_log_enabled') {
+        logStatus = enabled ? await connectSuspiciousLog(sb, stream) : await disconnectSuspiciousLog(sb, stream);
+      } else {
+        raidsStatus = enabled ? await connectRaids(sb, stream) : await disconnectRaids(sb, stream);
+      }
     }
   }
 
-  return NextResponse.json({ ok: true, flag, enabled, ...(logStatus ? { logStatus } : {}) });
+  return NextResponse.json({
+    ok: true,
+    flag,
+    enabled,
+    ...(logStatus ? { logStatus } : {}),
+    ...(raidsStatus ? { raidsStatus } : {}),
+  });
 }

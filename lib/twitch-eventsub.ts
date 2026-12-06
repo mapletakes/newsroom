@@ -107,6 +107,9 @@ export function isSuspiciousSubscription(type: unknown): boolean {
   return type === SUSPICIOUS_MESSAGE_SUBSCRIPTION || type === SUSPICIOUS_UPDATE_SUBSCRIPTION;
 }
 
+/** One type for both directions: the condition says which side we're on. */
+export const RAID_SUBSCRIPTION = 'channel.raid';
+
 type CreateOutcome =
   | { kind: 'created'; id: string }
   | { kind: 'existing' }
@@ -148,7 +151,7 @@ async function createWebhookSubscription(
   });
 
   if (r.status === 409) {
-    console.log(`EventSub ${type} sub already exists for ${condition.broadcaster_user_id}`);
+    console.log(`EventSub ${type} sub already exists for ${JSON.stringify(condition)}`);
     return { kind: 'existing' };
   }
 
@@ -208,10 +211,14 @@ export async function createSuspiciousLogSubscriptions(
   return failures.some((o) => o.status === 401 || o.status === 403) ? 'needs_reconnect' : 'stopped';
 }
 
-/** Remove a channel's suspicious-user subscriptions. Returns false if Twitch
- *  couldn't list or delete them; the webhook still drops events for a channel
- *  whose module is off, so a failure here can't resume capture. */
-export async function deleteSuspiciousLogSubscriptions(broadcasterUserId: string): Promise<boolean> {
+type SubscriptionRow = { id: string; type: string; condition?: Record<string, string> };
+
+/** Deletes every subscription naming this user that `match` picks out.
+ *  Returns false if Twitch couldn't list or delete one of them. */
+async function deleteSubscriptionsWhere(
+  broadcasterUserId: string,
+  match: (sub: SubscriptionRow) => boolean,
+): Promise<boolean> {
   const token = await getAppAccessToken();
   const clientId = process.env.NEXT_PUBLIC_TWITCH_CLIENT_ID!;
   let allDeleted = true;
@@ -226,8 +233,8 @@ export async function deleteSuspiciousLogSubscriptions(broadcasterUserId: string
     });
     if (!r.ok) return false;
     const data = await r.json();
-    for (const sub of data.data || []) {
-      if (isSuspiciousSubscription(sub.type) && sub.condition?.broadcaster_user_id === broadcasterUserId) {
+    for (const sub of (data.data || []) as SubscriptionRow[]) {
+      if (match(sub)) {
         if (!(await deleteSubscription(sub.id))) allDeleted = false;
       }
     }
@@ -235,6 +242,41 @@ export async function deleteSuspiciousLogSubscriptions(broadcasterUserId: string
   } while (cursor);
 
   return allDeleted;
+}
+
+/** Remove a channel's suspicious-user subscriptions. Returns false if Twitch
+ *  couldn't list or delete them; the webhook still drops events for a channel
+ *  whose module is off, so a failure here can't resume capture. */
+export function deleteSuspiciousLogSubscriptions(broadcasterUserId: string): Promise<boolean> {
+  return deleteSubscriptionsWhere(
+    broadcasterUserId,
+    (sub) => isSuspiciousSubscription(sub.type) && sub.condition?.broadcaster_user_id === broadcasterUserId,
+  );
+}
+
+/**
+ * Subscribe to raids into and out of a channel. channel.raid needs no
+ * authorization from the broadcaster, so the only way this fails is Twitch
+ * itself refusing or being unreachable. True when both directions are on.
+ */
+export async function createRaidSubscriptions(broadcasterUserId: string): Promise<boolean> {
+  const outcomes = await Promise.all([
+    createWebhookSubscription(RAID_SUBSCRIPTION, { to_broadcaster_user_id: broadcasterUserId }),
+    createWebhookSubscription(RAID_SUBSCRIPTION, { from_broadcaster_user_id: broadcasterUserId }),
+  ]);
+  return outcomes.every((o) => o.kind !== 'failed');
+}
+
+/** Remove both of a channel's raid subscriptions. As with the suspicious log,
+ *  the webhook drops raids for a channel whose module is off anyway. */
+export function deleteRaidSubscriptions(broadcasterUserId: string): Promise<boolean> {
+  return deleteSubscriptionsWhere(
+    broadcasterUserId,
+    (sub) =>
+      sub.type === RAID_SUBSCRIPTION &&
+      (sub.condition?.to_broadcaster_user_id === broadcasterUserId ||
+        sub.condition?.from_broadcaster_user_id === broadcasterUserId),
+  );
 }
 
 /**

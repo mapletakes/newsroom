@@ -47,6 +47,7 @@ export default async function ModPage() {
         modStatusEnabled={stream?.mod_status_enabled === true}
         raffleEnabled={stream?.raffle_enabled === true}
         suspiciousLogEnabled={stream?.suspicious_log_enabled === true}
+        raidsEnabled={stream?.raids_enabled === true}
         streamControl={!!control && (control.canSwitchScenes || control.canToggleSources)}
       />
     </>

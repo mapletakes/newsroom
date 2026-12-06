@@ -4,7 +4,7 @@ import { Wordmark } from '@/components/ui/wordmark';
 export const metadata = { title: 'Privacy Policy — The Broadside' };
 
 const CONTACT = 'mapletakestv@gmail.com';
-const UPDATED = 'November 2026';
+const UPDATED = 'December 2026';
 
 export default function PrivacyPage() {
   return (
@@ -89,6 +89,15 @@ export default function PrivacyPage() {
             moderators can see recent changes, and the streamer can see the full record. The
             Streamlabs access token stays in the streamer&apos;s own browser and is never sent to us.
           </li>
+          <li>
+            <strong>Raids, only on channels where it&apos;s turned on:</strong> when a channel raids
+            or is raided, Twitch tells us the other channel&apos;s username and display name, the
+            number of viewers, and when it happened. We then look up the other channel&apos;s public
+            profile picture and what they were streaming at that moment (category and title). This is
+            kept so the streamer and their moderators can see who they&apos;ve raided and who has raided
+            them. It is all public on Twitch; it involves no chatters, and nothing about it is shown
+            outside that channel.
+          </li>
         </ul>
         <p><strong>From the links themselves:</strong></p>
         <ul>
@@ -138,7 +147,8 @@ export default function PrivacyPage() {
           doesn&apos;t delete anything from our database. If you want your data removed, see
           &ldquo;Contact&rdquo; below; there&apos;s no automated self-service deletion yet.
           Suspicious-user log entries are deleted automatically after one year. The record of
-          stream-control changes is deleted automatically after 30 days.
+          stream-control changes is deleted automatically after 30 days. Raid history is kept until
+          the streamer asks us to remove it.
         </p>
 
         <h2>Stopping chat capture</h2>
@@ -146,7 +156,9 @@ export default function PrivacyPage() {
           You can narrow what gets captured any time in Settings (a submit command, an
           allow-list of subs/mods/VIPs only, ignored usernames). To stop capture entirely, revoke
           The Broadside&apos;s access under your Twitch account&apos;s connected-apps settings, or
-          email us and we&apos;ll disconnect it for you.
+          email us and we&apos;ll disconnect it for you. Raid tracking doesn&apos;t use your
+          Twitch authorization, so revoking access doesn&apos;t stop it: email us, or ask an
+          admin to turn it off.
         </p>
 
         <h2>Security</h2>

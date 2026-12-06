@@ -91,3 +91,9 @@ export function broadcastStreamControlChange(streamId: string): Promise<void> {
 export function broadcastStreamControlCommand(streamId: string): Promise<void> {
   return broadcastChange(`stream-control-relay:${streamId}`, streamId);
 }
+
+/** Pings `raids:${streamId}` — the raids page refetches when a raid comes in
+ *  or goes out. */
+export function broadcastRaidsChange(streamId: string): Promise<void> {
+  return broadcastChange(`raids:${streamId}`, streamId);
+}
