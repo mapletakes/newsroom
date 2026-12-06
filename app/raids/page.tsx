@@ -54,7 +54,12 @@ export default async function RaidsPage() {
   return (
     <>
       <StreamTheme />
-      <RaidsView streamId={session.streamId} channel={stream?.twitch_login ?? null} isMod={isMod} />
+      <RaidsView
+        streamId={session.streamId}
+        channel={stream?.twitch_login ?? null}
+        isMod={isMod}
+        status={access.status}
+      />
     </>
   );
 }

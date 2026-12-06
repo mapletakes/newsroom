@@ -4,15 +4,18 @@ import { withSentryConfig } from '@sentry/nextjs';
 // only `frame-ancestors` (anti-clickjacking) and `img-src` are set, so we don't
 // break YouTube embeds, the Supabase realtime socket, or the inline theme
 // script. `img-src` is the backstop for lib/thumb.ts: an image from a host a
-// chatter chose would hand that host the IP address of whoever is looking. Permissions-Policy only locks down clearly-unused features so the
-// YouTube embed's autoplay/picture-in-picture still work.
+// chatter chose would hand that host the IP address of whoever is looking.
+// Twitch's own image host is allowed for raid partners' profile pictures
+// (lib/raids.ts only ever stores URLs on it). Permissions-Policy only locks
+// down clearly-unused features so the YouTube embed's autoplay/picture-in-picture
+// still work.
 const securityHeaders = [
   {
     key: 'Strict-Transport-Security',
     value: 'max-age=63072000; includeSubDomains; preload',
   },
   { key: 'X-Frame-Options', value: 'DENY' },
-  { key: 'Content-Security-Policy', value: "frame-ancestors 'none'; img-src 'self' data: blob: https://i.ytimg.com https://img.youtube.com" },
+  { key: 'Content-Security-Policy', value: "frame-ancestors 'none'; img-src 'self' data: blob: https://i.ytimg.com https://img.youtube.com https://static-cdn.jtvnw.net" },
   { key: 'X-Content-Type-Options', value: 'nosniff' },
   { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
   { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },

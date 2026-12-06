@@ -32,5 +32,8 @@ export const queryKeys = {
   streamControlLog: () => ['stream-control-log'] as const,
   // The raid log, per direction filter; with no filter, every filter (so one
   // realtime ping refreshes whichever tab is open).
-  raids: (filter?: string) => (filter === undefined ? (['raids'] as const) : (['raids', filter] as const)),
+  raids: (filter?: string, tag?: string | null) =>
+    filter === undefined ? (['raids'] as const) : (['raids', filter, tag ?? 'any'] as const),
+  // The raid channel directory and the channel's tag list.
+  raidDirectory: () => ['raid-directory'] as const,
 };

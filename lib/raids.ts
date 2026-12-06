@@ -135,7 +135,7 @@ export async function recordRaidEvent(
 
 const LOOKUP_TIMEOUT_MS = 5000;
 
-async function helixGet(path: string, params: Record<string, string>): Promise<Record<string, unknown> | null> {
+export async function helixGet(path: string, params: Record<string, string>): Promise<Record<string, unknown> | null> {
   const token = await getAppAccessToken();
   const u = new URL(`https://api.twitch.tv/helix/${path}`);
   for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
@@ -271,7 +271,12 @@ type RaidRow = {
   stream_title: string | null;
   occurred_at: string;
   source: RaidRecord['source'];
-  raid_channels: { id: string; login: string; display_name: string } | null;
+  raid_channels: {
+    id: string;
+    login: string;
+    display_name: string;
+    raid_channel_tags?: { tag_id: string }[] | null;
+  } | null;
 };
 
 export function toRaidRecord(row: RaidRow): RaidRecord {
@@ -287,6 +292,7 @@ export function toRaidRecord(row: RaidRow): RaidRecord {
       id: row.raid_channels?.id ?? '',
       login: row.raid_channels?.login ?? '',
       displayName: row.raid_channels?.display_name ?? row.raid_channels?.login ?? 'unknown channel',
+      tagIds: (row.raid_channels?.raid_channel_tags ?? []).map((t) => t.tag_id),
     },
   };
 }
@@ -295,17 +301,31 @@ export function toRaidRecord(row: RaidRow): RaidRecord {
 export async function listRaids(
   sb: Sb,
   streamId: string,
-  opts: { filter: RaidFilter; cursor?: string | null; limit?: number },
+  opts: { filter: RaidFilter; tagId?: string | null; cursor?: string | null; limit?: number },
 ): Promise<{ raids: RaidRecord[]; nextCursor: string | null }> {
   const limit = opts.limit ?? RAIDS_PAGE_SIZE;
+
+  // A tag narrows the log to its channels. The raids query is scoped to the
+  // stream, so another channel's tag id can only ever match nothing.
+  let channelIds: string[] | null = null;
+  if (opts.tagId) {
+    const { data, error } = await sb.from('raid_channel_tags').select('channel_id').eq('tag_id', opts.tagId);
+    if (error) throw new Error(error.message);
+    channelIds = (data ?? []).map((r) => r.channel_id as string);
+    if (channelIds.length === 0) return { raids: [], nextCursor: null };
+  }
+
   let q = sb
     .from('raids')
-    .select('id, direction, viewers, category, stream_title, occurred_at, source, raid_channels(id, login, display_name)')
+    .select(
+      'id, direction, viewers, category, stream_title, occurred_at, source, raid_channels(id, login, display_name, raid_channel_tags(tag_id))',
+    )
     .eq('stream_id', streamId)
     .order('occurred_at', { ascending: false })
     .order('id', { ascending: false })
     .limit(limit + 1);
   if (opts.filter !== 'all') q = q.eq('direction', opts.filter);
+  if (channelIds) q = q.in('channel_id', channelIds);
   const after = decodeRaidCursor(opts.cursor);
   if (after) {
     q = q.or(`occurred_at.lt.${after.occurredAt},and(occurred_at.eq.${after.occurredAt},id.lt.${after.id})`);

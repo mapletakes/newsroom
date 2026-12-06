@@ -35,7 +35,7 @@ export function hashKey(raw: string): string {
   return crypto.createHash('sha256').update(raw).digest('hex').slice(0, 32);
 }
 
-type Kind = 'write' | 'read' | 'poll' | 'question' | 'raffle' | 'flag' | 'control' | 'auth-email' | 'auth-ip';
+type Kind = 'write' | 'read' | 'poll' | 'question' | 'raffle' | 'flag' | 'control' | 'raids' | 'auth-email' | 'auth-ip';
 
 let writeLimiter: Ratelimit | undefined;
 let readLimiter: Ratelimit | undefined;
@@ -44,6 +44,7 @@ let questionLimiter: Ratelimit | undefined;
 let raffleLimiter: Ratelimit | undefined;
 let flagLimiter: Ratelimit | undefined;
 let controlLimiter: Ratelimit | undefined;
+let raidsLimiter: Ratelimit | undefined;
 let authEmailLimiter: Ratelimit | undefined;
 let authIpLimiter: Ratelimit | undefined;
 
@@ -119,6 +120,16 @@ function limiterFor(kind: Kind): Ratelimit | null {
       redis: r,
       limiter: Ratelimit.slidingWindow(20, '1 m'),
       prefix: 'rl:control',
+    }));
+  }
+  if (kind === 'raids') {
+    // Raid directory edits (tags, notes, adding channels), per person. Tagging
+    // a backlog of channels is a quick run of clicks; this only stops a stuck
+    // client from hammering the database.
+    return (raidsLimiter ??= new Ratelimit({
+      redis: r,
+      limiter: Ratelimit.slidingWindow(60, '1 m'),
+      prefix: 'rl:raids',
     }));
   }
   if (kind === 'raffle') {
