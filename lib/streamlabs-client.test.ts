@@ -265,6 +265,10 @@ describe('StreamlabsClient', () => {
         ['setVisibility', [false]],
         ['setTransform', [placement]],
       ]);
+      expect(fake.sent.at(-1)).toMatchObject({
+        method: 'executeCommand',
+        params: { resource: 'EditorCommandsService', args: ['SetAudioSettingsCommand', 'src-new', { monitoringType: 2 }] },
+      });
     });
 
     it('removes a media source whose input is a Broadside media URL', async () => {

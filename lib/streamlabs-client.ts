@@ -36,6 +36,9 @@ export type RawScene = { id: string; name?: string; nodes?: RawNode[]; resourceI
  *  yet at that point. */
 export const MEDIA_SOURCE_SIZE = { width: 1920, height: 1080 };
 
+/** OBS's monitoring type for "Monitor and Output" (0 is off, 1 monitor only). */
+const MONITOR_AND_OUTPUT = 2;
+
 /** Turns Streamlabs' scene models into the snapshot broadside stores. */
 export function toSnapshot(scenes: RawScene[], activeSceneId: string | null): ControlSnapshot {
   return {
@@ -200,7 +203,8 @@ export class StreamlabsClient {
    *  If a Streamlabs version doesn't have it, it falls back to the documented
    *  call.
    *
-   *  The new source starts hidden. */
+   *  The new source starts hidden, and a video's sound is set to play both
+   *  on stream and through the streamer's monitoring. */
   async addMediaSource(
     sceneId: string,
     name: string,
@@ -263,7 +267,18 @@ export class StreamlabsClient {
     await this.call(resource, 'setVisibility', [false]).catch(() => null);
     // Best effort: if the transform doesn't take, the video still plays, at
     // its own size from the top-left corner.
-    if (media.kind === 'video') await this.call(resource, 'setTransform', [media.placement]).catch(() => null);
+    if (media.kind !== 'video') return;
+    await this.call(resource, 'setTransform', [media.placement]).catch(() => null);
+    // A new media source's audio monitoring is off: it goes to the stream but
+    // the streamer can't hear it. Set it to "Monitor and Output" with the
+    // command Streamlabs' Advanced Audio Properties window runs.
+    if (node.sourceId) {
+      await this.call('EditorCommandsService', 'executeCommand', [
+        'SetAudioSettingsCommand',
+        node.sourceId,
+        { monitoringType: MONITOR_AND_OUTPUT },
+      ]).catch(() => null);
+    }
   }
 
   /** Write action 4 of 4. Removes a source from a scene, but only one whose
