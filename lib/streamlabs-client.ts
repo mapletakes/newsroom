@@ -198,7 +198,9 @@ export class StreamlabsClient {
    *  runs (EditorCommandsService "CreateNewItemCommand"), which the remote API
    *  reaches through an undocumented pass-through to its internal services.
    *  If a Streamlabs version doesn't have it, it falls back to the documented
-   *  call. */
+   *  call.
+   *
+   *  The new source starts hidden. */
   async addMediaSource(
     sceneId: string,
     name: string,
@@ -249,14 +251,19 @@ export class StreamlabsClient {
       await this.call(scene.resourceId || `Scene${JSON.stringify([sceneId])}`, 'createAndAddSource', [name, type, settings]);
     }
 
-    if (media.kind !== 'video') return;
     // Found by name, which the relay made unique: the editor command's
     // return value isn't something the remote API can send back.
     const after = (await this.call('ScenesService', 'getScene', [sceneId]).catch(() => null)) as RawScene | null;
     const node = after?.nodes?.find((n) => n.name === name && n.sceneNodeType !== 'folder');
+    if (!node) return;
+    const resource = itemResource(sceneId, node);
+    // New sources start hidden, so adding one never puts it on stream: it's
+    // shown with the item controls like anything else. Streamlabs has no way
+    // to create one hidden, so it's hidden straight away.
+    await this.call(resource, 'setVisibility', [false]).catch(() => null);
     // Best effort: if the transform doesn't take, the video still plays, at
     // its own size from the top-left corner.
-    if (node) await this.call(itemResource(sceneId, node), 'setTransform', [media.placement]).catch(() => null);
+    if (media.kind === 'video') await this.call(resource, 'setTransform', [media.placement]).catch(() => null);
   }
 
   /** Write action 4 of 4. Removes a source from a scene, but only one whose

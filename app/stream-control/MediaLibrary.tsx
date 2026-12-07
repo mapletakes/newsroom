@@ -173,7 +173,8 @@ export function MediaLibrary({
   return (
     <div className="space-y-4">
       <p className="text-sm text-ink/70 leading-relaxed max-w-prose">
-        Upload an image or video (up to 50 MB) and add it to a scene. Videos play with sound through the Streamlabs
+        Upload an image or video (up to 50 MB) and add it to a scene. It&apos;s added hidden, so show it from the
+        scene&apos;s sources when you want it on stream. Videos play with sound through the Streamlabs
         mixer, start over each time they&apos;re shown, and are silent while hidden. Positions assume a 1920×1080
         canvas.
       </p>

@@ -185,6 +185,20 @@ describe('StreamlabsClient', () => {
       };
     };
 
+    /** Handlers where the editor command adds a node with the given name. */
+    const withCreated = (name: string) => {
+      const scene: RawScene = { ...live, nodes: [...(live.nodes ?? [])] };
+      return {
+        ...withMedia(`${prefix}x`),
+        'ScenesService.getScene': ([id]: unknown[]) => (id === live.id ? scene : null),
+        'EditorCommandsService.executeCommand': () => {
+          scene.nodes = [...(scene.nodes ?? []), { id: 'new', name, sceneNodeType: 'item', visible: true, sourceId: 'src-new' }];
+          return true;
+        },
+        'SceneItem.*': () => true,
+      };
+    };
+
     const imageSettings = (url: string) => ({
       url,
       width: 1920,
@@ -195,8 +209,7 @@ describe('StreamlabsClient', () => {
     });
 
     it("adds an image through the editor's own new-source command, leaving its placement alone", async () => {
-      const handlers = { ...withMedia(`${prefix}x`), 'EditorCommandsService.executeCommand': () => true };
-      const { client, fake } = await connected(handlers);
+      const { client, fake } = await connected(withCreated('Broadside · Fog (ab12)'));
       await client.addMediaSource('scene-live', 'Broadside · Fog (ab12)', { kind: 'image', url: `${prefix}m?k=key` });
       const create = fake.sent.find((m) => m.method === 'executeCommand')!;
       expect(create.params.resource).toBe('EditorCommandsService');
@@ -212,6 +225,10 @@ describe('StreamlabsClient', () => {
       expect(methods).not.toContain('createAndAddSource');
       expect(methods).not.toContain('stretchToScreen');
       expect(methods).not.toContain('setTransform');
+      expect(fake.sent.at(-1)).toMatchObject({
+        method: 'setVisibility',
+        params: { resource: 'SceneItem["scene-live","new","src-new"]', args: [false] },
+      });
     });
 
     it("falls back to the scene's createAndAddSource when the editor command isn't there", async () => {
@@ -224,16 +241,7 @@ describe('StreamlabsClient', () => {
 
     it('adds a video as a native media source, then finds it by name and places it', async () => {
       const name = 'Broadside · Clip (ab12)';
-      const scene: RawScene = { ...live, nodes: [...(live.nodes ?? [])] };
-      const handlers = {
-        ...withMedia(`${prefix}x`),
-        'ScenesService.getScene': ([id]: unknown[]) => (id === live.id ? scene : null),
-        'EditorCommandsService.executeCommand': () => {
-          scene.nodes = [...(scene.nodes ?? []), { id: 'new', name, sceneNodeType: 'item', visible: true, sourceId: 'src-new' }];
-          return true;
-        },
-        'SceneItem.*': () => true,
-      };
+      const handlers = withCreated(name);
       const { client, fake } = await connected(handlers);
       const placement = { position: { x: 10, y: 20 }, scale: { x: 0.5, y: 0.5 } };
       await client.addMediaSource('scene-live', name, { kind: 'video', url: `${prefix}m/file?k=key`, loop: false, placement });
@@ -252,10 +260,11 @@ describe('StreamlabsClient', () => {
           clear_on_media_end: true,
         },
       ]);
-      expect(fake.sent.at(-1)).toMatchObject({
-        method: 'setTransform',
-        params: { resource: 'SceneItem["scene-live","new","src-new"]', args: [placement] },
-      });
+      const item = fake.sent.filter((m) => m.params.resource === 'SceneItem["scene-live","new","src-new"]');
+      expect(item.map((m) => [m.method, m.params.args])).toEqual([
+        ['setVisibility', [false]],
+        ['setTransform', [placement]],
+      ]);
     });
 
     it('removes a media source whose input is a Broadside media URL', async () => {
