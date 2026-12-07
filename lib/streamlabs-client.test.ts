@@ -185,7 +185,7 @@ describe('StreamlabsClient', () => {
       };
     };
 
-    it('adds a browser source with its audio sent through Streamlabs, then fits it to the canvas', async () => {
+    it('adds a browser source with its audio sent through Streamlabs, and leaves its placement alone', async () => {
       const { client, fake } = await connected(withMedia(`${prefix}x`));
       await client.addMediaSource('scene-live', 'Broadside · Fog (ab12)', `${prefix}m?k=key`);
       const create = fake.sent.find((m) => m.method === 'createAndAddSource')!;
@@ -195,7 +195,7 @@ describe('StreamlabsClient', () => {
         'browser_source',
         { url: `${prefix}m?k=key`, width: 1920, height: 1080, reroute_audio: true, shutdown: true, restart_when_active: true },
       ]);
-      expect(fake.sent.at(-1)).toMatchObject({ method: 'stretchToScreen', params: { resource: 'SceneItem["scene-live","new","src-new"]' } });
+      expect(fake.sent.map((m) => m.method)).not.toContain('stretchToScreen');
     });
 
     it('removes a source pointing at the media page', async () => {

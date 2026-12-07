@@ -28,8 +28,11 @@ export type RawNode = {
 };
 export type RawScene = { id: string; name?: string; nodes?: RawNode[]; resourceId?: string };
 
-/** The canvas-sized browser source a media page is drawn in. stretchToScreen
- *  then fits it to whatever the streamer's canvas really is. */
+/** The browser source a media page is drawn in: a 1920×1080 canvas, left at
+ *  Streamlabs' default placement (top-left, scale 1). Resizing it straight
+ *  after creating it (stretchToScreen) left it drawing nothing in practice,
+ *  most likely because Streamlabs doesn't know a new browser source's size
+ *  yet at that point. */
 export const MEDIA_SOURCE_SIZE = { width: 1920, height: 1080 };
 
 /** Turns Streamlabs' scene models into the snapshot broadside stores. */
@@ -186,7 +189,7 @@ export class StreamlabsClient {
   async addMediaSource(sceneId: string, name: string, url: string): Promise<void> {
     const scene = (await this.call('ScenesService', 'getScene', [sceneId])) as RawScene | null;
     if (!scene) throw new StreamlabsError('That scene no longer exists.');
-    const item = (await this.call(scene.resourceId || `Scene${JSON.stringify([sceneId])}`, 'createAndAddSource', [
+    await this.call(scene.resourceId || `Scene${JSON.stringify([sceneId])}`, 'createAndAddSource', [
       name,
       'browser_source',
       {
@@ -197,11 +200,7 @@ export class StreamlabsClient {
         shutdown: true,
         restart_when_active: true,
       },
-    ])) as RawNode | null;
-    // Best effort: if this Streamlabs can't stretch, the source still works at
-    // 1920×1080 from the top-left corner.
-    const resource = item?.resourceId || (item?.id ? itemResource(sceneId, item) : null);
-    if (resource) await this.call(resource, 'stretchToScreen').catch(() => null);
+    ]);
   }
 
   /** Write action 4 of 4. Removes a source from a scene, but only a browser
