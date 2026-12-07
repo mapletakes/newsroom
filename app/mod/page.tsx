@@ -3,7 +3,7 @@ import { getSession, sessionLogin } from '@/lib/session';
 import { supabaseAdmin } from '@/lib/supabase';
 import { isAdmin } from '@/lib/admin';
 import { canMemberCurate } from '@/lib/curate';
-import { getStreamControlAccess } from '@/lib/stream-control';
+import { getStreamControlAccess, hasAnyControl } from '@/lib/stream-control';
 import { StreamTheme } from '@/components/StreamTheme';
 import { ModView } from './ModView';
 
@@ -48,7 +48,7 @@ export default async function ModPage() {
         raffleEnabled={stream?.raffle_enabled === true}
         suspiciousLogEnabled={stream?.suspicious_log_enabled === true}
         raidsEnabled={stream?.raids_enabled === true}
-        streamControl={!!control && (control.canSwitchScenes || control.canToggleSources)}
+        streamControl={!!control && hasAnyControl(control)}
       />
     </>
   );

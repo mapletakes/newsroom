@@ -7,6 +7,8 @@ import { logAdminAction } from '@/lib/audit';
 import { connectSuspiciousLog, disconnectSuspiciousLog, type SuspiciousLogStatus } from '@/lib/suspicious-log';
 import { connectRaids, disconnectRaids } from '@/lib/raids';
 import type { RaidsStatus } from '@/lib/raids-shared';
+import { connectHypeTrains, disconnectHypeTrains } from '@/lib/stream-control-rules';
+import type { HypeStatus } from '@/lib/stream-control-shared';
 
 export const dynamic = 'force-dynamic';
 
@@ -40,13 +42,16 @@ export async function POST(req: NextRequest) {
   // The modules that need their own Twitch subscriptions.
   let logStatus: SuspiciousLogStatus | undefined;
   let raidsStatus: RaidsStatus | undefined;
-  if (flag === 'suspicious_log_enabled' || flag === 'raids_enabled') {
+  let hypeStatus: HypeStatus | undefined;
+  if (flag === 'suspicious_log_enabled' || flag === 'raids_enabled' || flag === 'stream_control_enabled') {
     const { data: stream } = await sb.from('streams').select('id, twitch_user_id').eq('id', streamId).maybeSingle();
     if (stream?.twitch_user_id) {
       if (flag === 'suspicious_log_enabled') {
         logStatus = enabled ? await connectSuspiciousLog(sb, stream) : await disconnectSuspiciousLog(sb, stream);
-      } else {
+      } else if (flag === 'raids_enabled') {
         raidsStatus = enabled ? await connectRaids(sb, stream) : await disconnectRaids(sb, stream);
+      } else {
+        hypeStatus = enabled ? await connectHypeTrains(sb, stream) : await disconnectHypeTrains(sb, stream);
       }
     }
   }
@@ -57,5 +62,6 @@ export async function POST(req: NextRequest) {
     enabled,
     ...(logStatus ? { logStatus } : {}),
     ...(raidsStatus ? { raidsStatus } : {}),
+    ...(hypeStatus ? { hypeStatus } : {}),
   });
 }

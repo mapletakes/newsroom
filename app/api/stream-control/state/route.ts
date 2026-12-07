@@ -1,5 +1,6 @@
 import {
   COMMAND_COLUMNS,
+  hasAnyControl,
   isRelayOnline,
   parseSnapshot,
   toControlRecord,
@@ -20,7 +21,7 @@ export async function GET() {
   const guard = await requireStreamControl();
   if (!guard.ok) return guard.response;
   const { session, access } = guard;
-  if (!access.canSwitchScenes && !access.canToggleSources) return reply({ error: 'forbidden' }, 403);
+  if (!hasAnyControl(access)) return reply({ error: 'forbidden' }, 403);
 
   const sb = supabaseAdmin();
   const [{ data: state, error: stateErr }, { data: rows, error: rowsErr }] = await Promise.all([
@@ -45,7 +46,11 @@ export async function GET() {
     relayOnline,
     streamlabsConnected: relayOnline && state?.streamlabs_connected === true,
     updatedAt: state?.updated_at ?? null,
-    access: { canSwitchScenes: access.canSwitchScenes, canToggleSources: access.canToggleSources },
+    access: {
+      canSwitchScenes: access.canSwitchScenes,
+      canToggleSources: access.canToggleSources,
+      canManageRules: access.canManageRules,
+    },
     recent: (rows ?? []).map(toControlRecord),
   };
   return reply(view);

@@ -91,6 +91,11 @@ export async function GET(req: NextRequest) {
     .from('stream_control_commands')
     .delete({ count: 'exact' })
     .lt('created_at', controlCutoff);
+  // Which surprises fired for which hype train: only needed while a train runs.
+  const { error: firingsErr } = await sb
+    .from('stream_control_rule_firings')
+    .delete()
+    .lt('fired_at', controlCutoff);
 
   if (eventsErr) console.error('cleanup: processed_events failed:', eventsErr.message);
   if (rejectedErr) console.error('cleanup: rejected submissions failed:', rejectedErr.message);
@@ -99,9 +104,10 @@ export async function GET(req: NextRequest) {
   if (suspiciousLog.error) console.error('cleanup: suspicious log failed:', suspiciousLog.error);
   if (chatterFlags.error) console.error('cleanup: chatter flags failed:', chatterFlags.error);
   if (controlErr) console.error('cleanup: stream control commands failed:', controlErr.message);
+  if (firingsErr) console.error('cleanup: stream control rule firings failed:', firingsErr.message);
 
   return NextResponse.json({
-    ok: !eventsErr && !rejectedErr && !modStatusErr && !archivesErr && !suspiciousLog.error && !chatterFlags.error && !controlErr,
+    ok: !eventsErr && !rejectedErr && !modStatusErr && !archivesErr && !suspiciousLog.error && !chatterFlags.error && !controlErr && !firingsErr,
     processedEventsDeleted: eventsDeleted ?? 0,
     rejectedSubmissionsDeleted: rejectedDeleted ?? 0,
     modStatusesReset: modStatusesReset ?? 0,

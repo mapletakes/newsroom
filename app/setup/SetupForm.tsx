@@ -100,6 +100,7 @@ export function SetupForm({
     canSetNowPlaying: boolean;
     canSwitchScenes?: boolean;
     canToggleSources?: boolean;
+    canManageRules?: boolean;
   }[];
   /** The stream control module is on (lib/admin.ts CHANNEL_MODULES). */
   streamControlEnabled?: boolean;
@@ -469,6 +470,7 @@ export function SetupForm({
             login: m.login,
             canSwitchScenes: m.canSwitchScenes === true,
             canToggleSources: m.canToggleSources === true,
+            canManageRules: m.canManageRules === true,
           }))}
         />
       </section>

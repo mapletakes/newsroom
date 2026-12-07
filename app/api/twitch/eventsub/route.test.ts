@@ -18,6 +18,11 @@ vi.mock('@/lib/raids', () => ({
   enrichRaid: vi.fn(async () => {}),
   markRaidsRevoked: vi.fn(async () => {}),
 }));
+vi.mock('@/lib/stream-control-rules', async (orig) => ({
+  ...(await orig<typeof import('@/lib/stream-control-rules')>()),
+  handleHypeTrainEvent: vi.fn(async () => 'queued'),
+  markHypeTrainsRevoked: vi.fn(async () => {}),
+}));
 vi.mock('@/lib/submit-url', () => ({ submitUrlToQueue: vi.fn(async () => {}) }));
 vi.mock('@/lib/submit-question', () => ({
   matchQuestionCommand: vi.fn(() => null),
@@ -51,6 +56,7 @@ import { submitUrlToQueue } from '@/lib/submit-url';
 import { enrichRaid, markRaidsRevoked, recordRaidEvent } from '@/lib/raids';
 import { waitUntil } from '@vercel/functions';
 import { handleRaffleEntry } from '@/lib/raffle';
+import { handleHypeTrainEvent, markHypeTrainsRevoked } from '@/lib/stream-control-rules';
 import { POST } from './route';
 
 const TIMESTAMP = '2026-11-18T19:09:24.448Z';
@@ -196,5 +202,43 @@ describe('POST /api/twitch/eventsub', () => {
     });
     expect(markRaidsRevoked).toHaveBeenCalledWith(expect.anything(), condition);
     expect(markSuspiciousLogRevoked).not.toHaveBeenCalled();
+  });
+
+  const hype = {
+    subscription: { type: 'channel.hype_train.progress' },
+    event: { id: 'train-1', broadcaster_user_id: '100', level: 5 },
+  };
+
+  it('hands a hype train level-up to stream control, and nothing else', async () => {
+    expect((await deliver('notification', hype)).status).toBe(204);
+    expect(handleHypeTrainEvent).toHaveBeenCalledWith(expect.anything(), {
+      trainId: 'train-1',
+      broadcasterUserId: '100',
+      level: 5,
+      ended: false,
+    });
+    expect(submitUrlToQueue).not.toHaveBeenCalled();
+  });
+
+  it('marks the end of a train', async () => {
+    await deliver('notification', { ...hype, subscription: { type: 'channel.hype_train.end' } });
+    expect(handleHypeTrainEvent).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ ended: true }));
+  });
+
+  it('asks Twitch to retry when rules could not be queued', async () => {
+    vi.mocked(handleHypeTrainEvent).mockResolvedValueOnce('failed');
+    expect((await deliver('notification', hype)).status).toBe(500);
+  });
+
+  it('records when Twitch revokes a hype train subscription', async () => {
+    await deliver('revocation', {
+      subscription: {
+        id: 'sub-4',
+        type: 'channel.hype_train.begin',
+        status: 'authorization_revoked',
+        condition: { broadcaster_user_id: '100' },
+      },
+    });
+    expect(markHypeTrainsRevoked).toHaveBeenCalledWith(expect.anything(), '100', 'authorization_revoked');
   });
 });

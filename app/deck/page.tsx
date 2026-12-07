@@ -3,7 +3,7 @@ import { getSession } from '@/lib/session';
 import { supabaseAdmin } from '@/lib/supabase';
 import { isAdmin } from '@/lib/admin';
 import { canMemberCurate, canMemberSetNowPlaying } from '@/lib/curate';
-import { getStreamControlAccess } from '@/lib/stream-control';
+import { getStreamControlAccess, hasAnyControl } from '@/lib/stream-control';
 import { StreamTheme } from '@/components/StreamTheme';
 import { DeckView } from './DeckView';
 
@@ -57,7 +57,7 @@ export default async function DeckPage() {
         raffleEnabled={chatEnabled && stream?.raffle_enabled === true}
         suspiciousLogEnabled={chatEnabled && stream?.suspicious_log_enabled === true}
         raidsEnabled={chatEnabled && stream?.raids_enabled === true}
-        streamControlEnabled={!!control && (control.canSwitchScenes || control.canToggleSources)}
+        streamControlEnabled={!!control && hasAnyControl(control)}
         discordWebhookConfigured={!!stream?.discord_webhook_url}
         markerOnOpen={chatEnabled && !curateOnly && stream?.marker_on_open === true}
       />

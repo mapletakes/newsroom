@@ -27,7 +27,7 @@ const baseView = (): ControlView => ({
   relayOnline: true,
   streamlabsConnected: true,
   updatedAt: null,
-  access: { canSwitchScenes: true, canToggleSources: true },
+  access: { canSwitchScenes: true, canToggleSources: true, canManageRules: false },
   recent: [],
 });
 
@@ -106,7 +106,7 @@ describe('StreamControlView', () => {
   });
 
   it('offers no toggles to someone who can only switch scenes', async () => {
-    view.access = { canSwitchScenes: true, canToggleSources: false };
+    view.access = { canSwitchScenes: true, canToggleSources: false, canManageRules: false };
     renderView();
     await screen.findByText('Cam');
     expect(screen.queryByRole('button', { name: 'Hide Cam' })).toBeNull();

@@ -120,6 +120,7 @@ type CreateOutcome =
 async function createWebhookSubscription(
   type: string,
   condition: Record<string, string>,
+  version = '1',
 ): Promise<CreateOutcome> {
   const appUrl = (process.env.NEXT_PUBLIC_APP_URL || '').replace(/\/+$/, '');
   const secret = getEventSubSecret();
@@ -140,7 +141,7 @@ async function createWebhookSubscription(
     },
     body: JSON.stringify({
       type,
-      version: '1',
+      version,
       condition,
       transport: {
         method: 'webhook',
@@ -276,6 +277,44 @@ export function deleteRaidSubscriptions(broadcasterUserId: string): Promise<bool
       sub.type === RAID_SUBSCRIPTION &&
       (sub.condition?.to_broadcaster_user_id === broadcasterUserId ||
         sub.condition?.from_broadcaster_user_id === broadcasterUserId),
+  );
+}
+
+/** Hype train start, level-ups and end, for stream control's surprises.
+ *  Version 2: version 1 was withdrawn. */
+export const HYPE_TRAIN_SUBSCRIPTIONS = [
+  'channel.hype_train.begin',
+  'channel.hype_train.progress',
+  'channel.hype_train.end',
+] as const;
+export type HypeTrainSubscription = (typeof HYPE_TRAIN_SUBSCRIPTIONS)[number];
+
+export function isHypeTrainSubscription(type: unknown): type is HypeTrainSubscription {
+  return (HYPE_TRAIN_SUBSCRIPTIONS as readonly unknown[]).includes(type);
+}
+
+/** Subscribe to a channel's hype trains. A 401/403 means the broadcaster
+ *  hasn't granted `channel:read:hype_train` yet, which only signing in again
+ *  can fix. */
+export async function createHypeTrainSubscriptions(
+  broadcasterUserId: string,
+): Promise<'active' | 'needs_reconnect' | 'stopped'> {
+  const outcomes = await Promise.all(
+    HYPE_TRAIN_SUBSCRIPTIONS.map((type) =>
+      createWebhookSubscription(type, { broadcaster_user_id: broadcasterUserId }, '2'),
+    ),
+  );
+  const failures = outcomes.filter(
+    (o): o is Extract<CreateOutcome, { kind: 'failed' }> => o.kind === 'failed',
+  );
+  if (failures.length === 0) return 'active';
+  return failures.some((o) => o.status === 401 || o.status === 403) ? 'needs_reconnect' : 'stopped';
+}
+
+export function deleteHypeTrainSubscriptions(broadcasterUserId: string): Promise<boolean> {
+  return deleteSubscriptionsWhere(
+    broadcasterUserId,
+    (sub) => isHypeTrainSubscription(sub.type) && sub.condition?.broadcaster_user_id === broadcasterUserId,
   );
 }
 

@@ -15,9 +15,10 @@ export type ControlModerator = {
   login: string;
   canSwitchScenes: boolean;
   canToggleSources: boolean;
+  canManageRules: boolean;
 };
 
-type Grant = 'canSwitchScenes' | 'canToggleSources';
+type Grant = 'canSwitchScenes' | 'canToggleSources' | 'canManageRules';
 
 async function fetchLog(): Promise<ControlRecord[]> {
   const r = await fetch('/api/stream-control/commands', { cache: 'no-store' });
@@ -76,6 +77,11 @@ export function StreamControlSettings({ initial }: { initial: ControlModerator[]
           </Link>
           .
         </p>
+        <p>
+          Hype train rules switch a scene or show or hide a source when a train reaches a level or ends. You
+          write yours on the control panel. Mods you tick below write their own, and theirs stay hidden from
+          you: you&apos;ll see how many there are and who wrote them, and can pause or delete them.
+        </p>
       </div>
 
       {mods.length === 0 ? (
@@ -86,7 +92,8 @@ export function StreamControlSettings({ initial }: { initial: ControlModerator[]
             <tr className="font-mono text-[10px] uppercase tracking-widest text-ink/60 text-left">
               <th className="pr-6 pb-2 font-normal">Mod</th>
               <th className="pr-6 pb-2 font-normal">Switch scenes</th>
-              <th className="pb-2 font-normal">Show/hide sources</th>
+              <th className="pr-6 pb-2 font-normal">Show/hide sources</th>
+              <th className="pb-2 font-normal">Hype train rules</th>
             </tr>
           </thead>
           <tbody>
@@ -102,13 +109,22 @@ export function StreamControlSettings({ initial }: { initial: ControlModerator[]
                     aria-label={`${m.login} can switch scenes`}
                   />
                 </td>
-                <td className="py-1">
+                <td className="pr-6 py-1">
                   <input
                     type="checkbox"
                     checked={m.canToggleSources}
                     disabled={busy === m.twitchUserId}
                     onChange={(e) => set(m.twitchUserId, 'canToggleSources', e.target.checked)}
                     aria-label={`${m.login} can show and hide sources`}
+                  />
+                </td>
+                <td className="py-1">
+                  <input
+                    type="checkbox"
+                    checked={m.canManageRules}
+                    disabled={busy === m.twitchUserId}
+                    onChange={(e) => set(m.twitchUserId, 'canManageRules', e.target.checked)}
+                    aria-label={`${m.login} can write hype train rules`}
                   />
                 </td>
               </tr>

@@ -13,7 +13,7 @@ export const dynamic = 'force-dynamic';
 // independently (e.g. toggling can_set_now_playing alone shouldn't touch
 // can_curate), and always coercing an absent field to false would silently
 // clobber the other permission on every call. Stream control:
-// can_switch_scenes and can_toggle_sources, same rule.
+// can_switch_scenes, can_toggle_sources and can_manage_rules, same rule.
 export async function POST(req: NextRequest) {
   const session = await getApprovedSession();
   if (!session || session.role !== 'streamer') {
@@ -35,6 +35,7 @@ export async function POST(req: NextRequest) {
   // a mod can run scenes without touching the deck, and the other way round.
   if (typeof body.canSwitchScenes === 'boolean') patch.can_switch_scenes = body.canSwitchScenes;
   if (typeof body.canToggleSources === 'boolean') patch.can_toggle_sources = body.canToggleSources;
+  if (typeof body.canManageRules === 'boolean') patch.can_manage_rules = body.canManageRules;
   if (Object.keys(patch).length === 0) {
     return NextResponse.json({ error: 'nothing to update' }, { status: 400 });
   }

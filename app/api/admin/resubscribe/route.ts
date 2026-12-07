@@ -6,6 +6,7 @@ import { createChatSubscription } from '@/lib/twitch-eventsub';
 import { logAdminAction } from '@/lib/audit';
 import { connectSuspiciousLog } from '@/lib/suspicious-log';
 import { connectRaids } from '@/lib/raids';
+import { connectHypeTrains } from '@/lib/stream-control-rules';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,7 +24,7 @@ export async function POST(req: NextRequest) {
   const sb = supabaseAdmin();
   const { data: stream } = await sb
     .from('streams')
-    .select('twitch_user_id, suspicious_log_enabled, raids_enabled')
+    .select('twitch_user_id, suspicious_log_enabled, raids_enabled, stream_control_enabled')
     .eq('id', streamId)
     .maybeSingle();
   if (!stream) return NextResponse.json({ error: 'stream not found' }, { status: 404 });
@@ -37,11 +38,15 @@ export async function POST(req: NextRequest) {
     const raidsStatus = stream.raids_enabled === true
       ? await connectRaids(sb, { id: streamId, twitch_user_id: stream.twitch_user_id })
       : undefined;
+    const hypeStatus = stream.stream_control_enabled === true
+      ? await connectHypeTrains(sb, { id: streamId, twitch_user_id: stream.twitch_user_id })
+      : undefined;
     return NextResponse.json({
       ok: !!id,
       subscriptionId: id,
       ...(logStatus ? { logStatus } : {}),
       ...(raidsStatus ? { raidsStatus } : {}),
+      ...(hypeStatus ? { hypeStatus } : {}),
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

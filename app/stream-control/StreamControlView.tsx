@@ -14,6 +14,7 @@ import {
   type ControlView,
 } from '@/lib/stream-control-shared';
 import { useRealtimeChannel } from '@/lib/use-realtime-channel';
+import { HypeRules } from './HypeRules';
 
 // Backstop for a dropped realtime subscription; pings are the normal path.
 const POLL_MS = 15_000;
@@ -103,7 +104,10 @@ export function StreamControlView({
     refetchInterval: POLL_MS,
     refetchOnWindowFocus: true,
   });
-  useRealtimeChannel(`stream-control:${streamId}`, () => queryClient.invalidateQueries({ queryKey: key }));
+  useRealtimeChannel(`stream-control:${streamId}`, () => {
+    queryClient.invalidateQueries({ queryKey: key });
+    queryClient.invalidateQueries({ queryKey: queryKeys.streamControlRules() });
+  });
 
   const [actionError, setActionError] = useState<string | null>(null);
   const mutation = useMutation({
@@ -270,6 +274,13 @@ export function StreamControlView({
                 ))}
               </ul>
             )}
+          </section>
+        )}
+
+        {data?.access.canManageRules && (
+          <section>
+            <h2 className="font-mono text-xs uppercase tracking-widest text-ink/60 mb-3">Hype train rules</h2>
+            <HypeRules snapshot={snapshot} />
           </section>
         )}
 

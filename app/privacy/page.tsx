@@ -88,6 +88,10 @@ export default function PrivacyPage() {
             asked for it, what it was, when, and whether it worked. The streamer and their permitted
             moderators can see recent changes, and the streamer can see the full record. The
             Streamlabs access token stays in the streamer&apos;s own browser and is never sent to us.
+            If the streamer or their moderators set up hype train rules, we store each rule, who wrote
+            it, and which hype trains it has played for. To run them, Twitch tells us when the
+            channel&apos;s hype train starts, levels up and ends, including the train&apos;s level and
+            totals; we act on the level and don&apos;t keep the rest.
           </li>
           <li>
             <strong>Raids, only on channels where it&apos;s turned on:</strong> when a channel raids

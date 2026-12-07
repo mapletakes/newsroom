@@ -18,6 +18,8 @@ const SCOPES = [
   // Suspicious-user log capture. Like the scopes above, only accounts that
   // reconnect after it was added get it.
   'moderator:read:suspicious_users',
+  // Hype train notifications, for stream control's surprises. Same caveat.
+  'channel:read:hype_train',
 ];
 
 export function buildAuthUrl(state: string): string {

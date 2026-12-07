@@ -149,7 +149,7 @@ export type ControlView = {
   /** …and it has a working connection to Streamlabs. */
   streamlabsConnected: boolean;
   updatedAt: string | null;
-  access: { canSwitchScenes: boolean; canToggleSources: boolean };
+  access: { canSwitchScenes: boolean; canToggleSources: boolean; canManageRules: boolean };
   recent: ControlRecord[];
 };
 
@@ -188,4 +188,129 @@ export function describeCommand(
   if (rec.kind === 'switch_scene') return `switch to ${scene?.name || rec.targetName || 'a scene'}`;
   const item = scene?.items.find((i) => i.id === rec.args.itemId);
   return `${rec.args.visible ? 'show' : 'hide'} ${item?.name || rec.targetName || 'a source'}`;
+}
+
+// ---------------------------------------------------------------------------
+// Hype train rules: queue a command when a train reaches a level or ends. The
+// streamer writes their own; mods with the grant write mod rules, which the
+// streamer sees only as a ModRulesSummary.
+
+export type RuleTrigger = { trigger: 'level'; level: number } | { trigger: 'end'; level: null };
+
+export const MAX_RULE_LEVEL = 100;
+export const MAX_RULES_PER_STREAM = 50;
+export const MAX_RULE_NOTE_LENGTH = 200;
+
+export type RuleInput = RuleTrigger & { command: ControlCommand; note: string | null; enabled: boolean };
+
+/** Validates a rule from the editor. The command goes through parseCommand,
+ *  so a rule can only ever queue one of the same two actions. */
+export function parseRuleInput(raw: unknown): RuleInput | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const command = parseCommand(r.command);
+  if (!command) return null;
+  const note =
+    r.note === undefined || r.note === null || r.note === ''
+      ? null
+      : typeof r.note === 'string' && r.note.length <= MAX_RULE_NOTE_LENGTH
+        ? r.note
+        : undefined;
+  if (note === undefined) return null;
+  const enabled = r.enabled === undefined ? true : r.enabled;
+  if (typeof enabled !== 'boolean') return null;
+  if (r.trigger === 'end') return { trigger: 'end', level: null, command, note, enabled };
+  if (r.trigger === 'level') {
+    const level = r.level;
+    if (typeof level !== 'number' || !Number.isInteger(level) || level < 1 || level > MAX_RULE_LEVEL) return null;
+    return { trigger: 'level', level, command, note, enabled };
+  }
+  return null;
+}
+
+export type RuleAuthorRole = 'streamer' | 'mod';
+
+/** A rule as someone allowed to read it sees it. */
+export type ControlRule = RuleTrigger & {
+  id: string;
+  command: ControlCommand;
+  targetName: string | null;
+  note: string | null;
+  enabled: boolean;
+  authorRole: RuleAuthorRole;
+  createdBy: string;
+  updatedAt: string;
+};
+
+export type HypeStatus = 'off' | 'active' | 'needs_reconnect' | 'stopped';
+
+/** All the streamer is told about mod rules. */
+export type ModRulesSummary = { count: number; enabledCount: number; authors: string[] };
+
+/** What the rules panel gets. The streamer: their own rules in `rules`, mod
+ *  rules only as `hidden`. A mod: every rule, and `hidden` is null. `paused`
+ *  is the streamer's switch for mod rules. */
+export type RulesView = {
+  rules: ControlRule[];
+  hidden: ModRulesSummary | null;
+  paused: boolean;
+  hypeStatus: HypeStatus;
+  /** The side this person writes for. */
+  role: RuleAuthorRole;
+};
+
+export const RULE_COLUMNS =
+  'id, trigger, level, kind, args, target_name, note, enabled, author_role, created_by_login, updated_at';
+
+export function toControlRule(row: {
+  id: string;
+  trigger: string;
+  level: number | null;
+  kind: string;
+  args: unknown;
+  target_name: string | null;
+  note: string | null;
+  enabled: boolean;
+  author_role: string;
+  created_by_login: string;
+  updated_at: string;
+}): ControlRule | null {
+  const command = parseCommand({ kind: row.kind, args: row.args });
+  if (!command) return null;
+  const base = {
+    id: row.id,
+    command,
+    targetName: row.target_name,
+    note: row.note,
+    enabled: row.enabled,
+    authorRole: (row.author_role === 'streamer' ? 'streamer' : 'mod') as RuleAuthorRole,
+    createdBy: row.created_by_login,
+    updatedAt: row.updated_at,
+  };
+  if (row.trigger === 'end') return { ...base, trigger: 'end', level: null };
+  if (row.trigger === 'level' && typeof row.level === 'number') return { ...base, trigger: 'level', level: row.level };
+  return null;
+}
+
+/** "At level 5" / "When it ends". */
+export function describeTrigger(rule: RuleTrigger): string {
+  return rule.trigger === 'end' ? 'When the train ends' : `At level ${rule.level}`;
+}
+
+/** Checks a command's target against what the relay last reported, and gives
+ *  the name to record with it. `liveOnly` holds show/hide to the live scene,
+ *  as the panel's own toggles are; surprise rules may aim at any scene, since
+ *  that's where surprises are staged. */
+export function resolveTarget(
+  snapshot: ControlSnapshot | null,
+  command: ControlCommand,
+  { liveOnly }: { liveOnly: boolean },
+): { ok: true; name: string } | { ok: false; status: number; error: string } {
+  const scene = snapshot?.scenes.find((s) => s.id === command.args.sceneId);
+  if (!snapshot || !scene) return { ok: false, status: 404, error: 'unknown-scene' };
+  if (command.kind === 'switch_scene') return { ok: true, name: scene.name };
+  if (liveOnly && scene.id !== snapshot.activeSceneId) return { ok: false, status: 409, error: 'not-live-scene' };
+  const item = scene.items.find((i) => i.id === command.args.itemId);
+  if (!item || item.type !== 'item') return { ok: false, status: 404, error: 'unknown-source' };
+  return { ok: true, name: item.name };
 }

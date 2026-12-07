@@ -160,6 +160,7 @@ describe('getStreamControlAccess', () => {
       enabled: true,
       canSwitchScenes: true,
       canToggleSources: true,
+      canManageRules: true,
       canRunRelay: true,
     });
   });
@@ -169,6 +170,7 @@ describe('getStreamControlAccess', () => {
       enabled: true,
       canSwitchScenes: true,
       canToggleSources: false,
+      canManageRules: false,
       canRunRelay: false,
     });
   });
@@ -189,7 +191,7 @@ describe('getStreamControlAccess', () => {
 });
 
 describe('accessAllows', () => {
-  const access = { enabled: true, canSwitchScenes: true, canToggleSources: false, canRunRelay: false };
+  const access = { enabled: true, canSwitchScenes: true, canToggleSources: false, canManageRules: false, canRunRelay: false };
   it('maps each command kind to its grant', () => {
     expect(accessAllows(access, 'switch_scene')).toBe(true);
     expect(accessAllows(access, 'set_visibility')).toBe(false);

@@ -30,6 +30,7 @@ export const queryKeys = {
   // the streamer's full command log in settings.
   streamControl: () => ['stream-control'] as const,
   streamControlLog: () => ['stream-control-log'] as const,
+  streamControlRules: () => ['stream-control-rules'] as const,
   // The raid log, per direction filter; with no filter, every filter (so one
   // realtime ping refreshes whichever tab is open).
   raids: (filter?: string, tag?: string | null) =>

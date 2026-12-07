@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation';
 import { AppHeader } from '@/components/AppHeader';
 import { StreamTheme } from '@/components/StreamTheme';
 import { getSession } from '@/lib/session';
-import { getStreamControlAccess } from '@/lib/stream-control';
+import { getStreamControlAccess, hasAnyControl } from '@/lib/stream-control';
 import { supabaseAdmin } from '@/lib/supabase';
 import { StreamControlView } from './StreamControlView';
 
@@ -57,7 +57,7 @@ export default async function StreamControlPage() {
       />
     );
   }
-  if (!access.canSwitchScenes && !access.canToggleSources) {
+  if (!hasAnyControl(access)) {
     return (
       <Unavailable
         back={back}

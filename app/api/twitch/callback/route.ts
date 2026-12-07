@@ -17,6 +17,7 @@ import { requireApproval } from '@/lib/admin';
 import { encryptSecret } from '@/lib/crypto';
 import { isBlocked } from '@/lib/blocked-users';
 import { connectSuspiciousLog } from '@/lib/suspicious-log';
+import { connectHypeTrains } from '@/lib/stream-control-rules';
 
 // Auth callback must never be cached.
 export const dynamic = 'force-dynamic';
@@ -152,6 +153,10 @@ export async function GET(req: NextRequest) {
     // its own failures; sign-in carries on regardless.
     if (stream.suspicious_log_enabled === true) {
       await connectSuspiciousLog(sb, { id: stream.id, twitch_user_id: user.id });
+    }
+    // Same for hype trains, which need channel:read:hype_train.
+    if (stream.stream_control_enabled === true) {
+      await connectHypeTrains(sb, { id: stream.id, twitch_user_id: user.id });
     }
 
     // Default session: logged in as streamer on their own channel

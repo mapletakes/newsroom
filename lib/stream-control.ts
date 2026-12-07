@@ -18,6 +18,9 @@ export type StreamControlAccess = {
   enabled: boolean;
   canSwitchScenes: boolean;
   canToggleSources: boolean;
+  /** Writing hype train rules. The streamer writes their own; a mod with the
+   *  grant writes mod rules, which the streamer can't read. */
+  canManageRules: boolean;
   /** Only the streamer runs the relay: it's their PC and their token. */
   canRunRelay: boolean;
 };
@@ -26,6 +29,7 @@ const NO_ACCESS: StreamControlAccess = {
   enabled: false,
   canSwitchScenes: false,
   canToggleSources: false,
+  canManageRules: false,
   canRunRelay: false,
 };
 
@@ -42,7 +46,7 @@ export async function getStreamControlAccess(session: Session): Promise<StreamCo
   if (stream?.stream_control_enabled !== true) return NO_ACCESS;
 
   if (session.role === 'streamer') {
-    return { enabled: true, canSwitchScenes: true, canToggleSources: true, canRunRelay: true };
+    return { enabled: true, canSwitchScenes: true, canToggleSources: true, canManageRules: true, canRunRelay: true };
   }
   // Whether this person still moderates the channel is settled before this
   // runs: getSession() re-checks every mod session against Twitch
@@ -50,13 +54,19 @@ export async function getStreamControlAccess(session: Session): Promise<StreamCo
   if (!session.twitchUserId) return { ...NO_ACCESS, enabled: true };
   const { data: mod } = await sb
     .from('moderators')
-    .select('can_switch_scenes, can_toggle_sources')
+    .select('can_switch_scenes, can_toggle_sources, can_manage_rules')
     .eq('stream_id', session.streamId)
     .eq('twitch_user_id', session.twitchUserId)
     .maybeSingle();
   const canSwitchScenes = mod?.can_switch_scenes === true;
   const canToggleSources = mod?.can_toggle_sources === true;
-  return { enabled: true, canSwitchScenes, canToggleSources, canRunRelay: false };
+  const canManageRules = mod?.can_manage_rules === true;
+  return { enabled: true, canSwitchScenes, canToggleSources, canManageRules, canRunRelay: false };
+}
+
+/** Whether this person has any reason to open the control panel. */
+export function hasAnyControl(access: Pick<StreamControlAccess, 'enabled' | 'canSwitchScenes' | 'canToggleSources' | 'canManageRules'>): boolean {
+  return access.enabled && (access.canSwitchScenes || access.canToggleSources || access.canManageRules);
 }
 
 /** Whether `access` covers this kind of command. */

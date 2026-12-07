@@ -8,6 +8,7 @@ import {
   isRelayOnline,
   parseCommand,
   parseSnapshot,
+  resolveTarget,
   toControlRecord,
 } from '@/lib/stream-control';
 import { reply, requireStreamControl } from '@/lib/stream-control-http';
@@ -64,16 +65,9 @@ export async function POST(req: NextRequest) {
   if (!isRelayOnline(state?.relay_seen_at)) return reply({ error: 'relay-offline' }, 409);
   if (state?.streamlabs_connected !== true) return reply({ error: 'streamlabs-disconnected' }, 409);
 
-  const snapshot = parseSnapshot(state.snapshot);
-  const scene = snapshot?.scenes.find((s) => s.id === command.args.sceneId);
-  if (!snapshot || !scene) return reply({ error: 'unknown-scene' }, 404);
-  let targetName = scene.name;
-  if (command.kind === 'set_visibility') {
-    if (scene.id !== snapshot.activeSceneId) return reply({ error: 'not-live-scene' }, 409);
-    const item = scene.items.find((i) => i.id === command.args.itemId);
-    if (!item || item.type !== 'item') return reply({ error: 'unknown-source' }, 404);
-    targetName = item.name;
-  }
+  const target = resolveTarget(parseSnapshot(state.snapshot), command, { liveOnly: true });
+  if (!target.ok) return reply({ error: target.error }, target.status);
+  const targetName = target.name;
 
   const { data: row, error } = await sb
     .from('stream_control_commands')

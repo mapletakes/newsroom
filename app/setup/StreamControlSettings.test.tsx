@@ -45,7 +45,7 @@ function renderSettings() {
   return render(
     <QueryClientProvider client={client}>
       <StreamControlSettings
-        initial={[{ twitchUserId: '200', login: 'moda', canSwitchScenes: false, canToggleSources: true }]}
+        initial={[{ twitchUserId: '200', login: 'moda', canSwitchScenes: false, canToggleSources: true, canManageRules: false }]}
       />
     </QueryClientProvider>,
   );

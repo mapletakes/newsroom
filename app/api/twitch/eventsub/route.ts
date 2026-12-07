@@ -11,9 +11,11 @@ import {
   isSuspiciousSubscription,
   CHAT_MESSAGE_SUBSCRIPTION,
   RAID_SUBSCRIPTION,
+  isHypeTrainSubscription,
 } from '@/lib/twitch-eventsub';
 import { recordSuspiciousEvent, markSuspiciousLogRevoked } from '@/lib/suspicious-log';
 import { enrichRaid, markRaidsRevoked, recordRaidEvent } from '@/lib/raids';
+import { handleHypeTrainEvent, markHypeTrainsRevoked, parseHypeTrainEvent } from '@/lib/stream-control-rules';
 import { supabaseAdmin } from '@/lib/supabase';
 import { extractUrlsFromMessage } from '@/lib/url';
 import { submitUrlToQueue } from '@/lib/submit-url';
@@ -145,6 +147,13 @@ export async function POST(req: NextRequest) {
     if (body.subscription?.type === RAID_SUBSCRIPTION) {
       await markRaidsRevoked(supabaseAdmin(), body.subscription?.condition);
     }
+    if (isHypeTrainSubscription(body.subscription?.type)) {
+      await markHypeTrainsRevoked(
+        supabaseAdmin(),
+        String(body.subscription?.condition?.broadcaster_user_id ?? ''),
+        body.subscription?.status,
+      );
+    }
     return new NextResponse(null, { status: 204 });
   }
 
@@ -186,6 +195,14 @@ export async function POST(req: NextRequest) {
       waitUntil(enrichRaid(sb, outcome).catch((err) => console.error('background enrichRaid failed:', err)));
     }
     return new NextResponse(null, { status: outcome.kind === 'failed' ? 500 : 204 });
+  }
+  // Hype trains fire stream control surprises. Handled before answering so a
+  // failed queue makes Twitch retry; each rule is claimed once per train, so
+  // a retry can't fire anything twice.
+  if (isHypeTrainSubscription(subscriptionType)) {
+    const parsed = parseHypeTrainEvent(subscriptionType, event);
+    const outcome = parsed ? await handleHypeTrainEvent(sb, parsed).catch(() => 'failed' as const) : 'ignored';
+    return new NextResponse(null, { status: outcome === 'failed' ? 500 : 204 });
   }
   if (subscriptionType !== CHAT_MESSAGE_SUBSCRIPTION) {
     return new NextResponse(null, { status: 204 });
