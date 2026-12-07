@@ -185,33 +185,63 @@ describe('StreamlabsClient', () => {
       };
     };
 
-    it('adds an image as a browser source, and leaves its placement alone', async () => {
+    const imageSettings = (url: string) => ({
+      url,
+      width: 1920,
+      height: 1080,
+      reroute_audio: true,
+      shutdown: true,
+      restart_when_active: true,
+    });
+
+    it("adds an image through the editor's own new-source command, leaving its placement alone", async () => {
+      const handlers = { ...withMedia(`${prefix}x`), 'EditorCommandsService.executeCommand': () => true };
+      const { client, fake } = await connected(handlers);
+      await client.addMediaSource('scene-live', 'Broadside · Fog (ab12)', { kind: 'image', url: `${prefix}m?k=key` });
+      const create = fake.sent.find((m) => m.method === 'executeCommand')!;
+      expect(create.params.resource).toBe('EditorCommandsService');
+      expect(create.params.args).toEqual([
+        'CreateNewItemCommand',
+        'scene-live',
+        'Broadside · Fog (ab12)',
+        'browser_source',
+        imageSettings(`${prefix}m?k=key`),
+        { sourceAddOptions: {}, display: 'horizontal' },
+      ]);
+      const methods = fake.sent.map((m) => m.method);
+      expect(methods).not.toContain('createAndAddSource');
+      expect(methods).not.toContain('stretchToScreen');
+      expect(methods).not.toContain('setTransform');
+    });
+
+    it("falls back to the scene's createAndAddSource when the editor command isn't there", async () => {
       const { client, fake } = await connected(withMedia(`${prefix}x`));
       await client.addMediaSource('scene-live', 'Broadside · Fog (ab12)', { kind: 'image', url: `${prefix}m?k=key` });
       const create = fake.sent.find((m) => m.method === 'createAndAddSource')!;
       expect(create.params.resource).toBe('Scene["scene-live"]');
-      expect(create.params.args).toEqual([
-        'Broadside · Fog (ab12)',
-        'browser_source',
-        { url: `${prefix}m?k=key`, width: 1920, height: 1080, reroute_audio: true, shutdown: true, restart_when_active: true },
-      ]);
-      expect(fake.sent.map((m) => m.method)).not.toContain('stretchToScreen');
-      expect(fake.sent.map((m) => m.method)).not.toContain('setTransform');
+      expect(create.params.args).toEqual(['Broadside · Fog (ab12)', 'browser_source', imageSettings(`${prefix}m?k=key`)]);
     });
 
-    it('adds a video as a native media source, then places it', async () => {
-      const handlers = { ...withMedia(`${prefix}x`), 'SceneItem.*': () => true };
+    it('adds a video as a native media source, then finds it by name and places it', async () => {
+      const name = 'Broadside · Clip (ab12)';
+      const scene: RawScene = { ...live, nodes: [...(live.nodes ?? [])] };
+      const handlers = {
+        ...withMedia(`${prefix}x`),
+        'ScenesService.getScene': ([id]: unknown[]) => (id === live.id ? scene : null),
+        'EditorCommandsService.executeCommand': () => {
+          scene.nodes = [...(scene.nodes ?? []), { id: 'new', name, sceneNodeType: 'item', visible: true, sourceId: 'src-new' }];
+          return true;
+        },
+        'SceneItem.*': () => true,
+      };
       const { client, fake } = await connected(handlers);
       const placement = { position: { x: 10, y: 20 }, scale: { x: 0.5, y: 0.5 } };
-      await client.addMediaSource('scene-live', 'Broadside · Clip (ab12)', {
-        kind: 'video',
-        url: `${prefix}m/file?k=key`,
-        loop: false,
-        placement,
-      });
-      const create = fake.sent.find((m) => m.method === 'createAndAddSource')!;
-      expect(create.params.args).toEqual([
-        'Broadside · Clip (ab12)',
+      await client.addMediaSource('scene-live', name, { kind: 'video', url: `${prefix}m/file?k=key`, loop: false, placement });
+      const create = fake.sent.find((m) => m.method === 'executeCommand')!;
+      expect(create.params.args.slice(0, 5)).toEqual([
+        'CreateNewItemCommand',
+        'scene-live',
+        name,
         'ffmpeg_source',
         {
           is_local_file: false,

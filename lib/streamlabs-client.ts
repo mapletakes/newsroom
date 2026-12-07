@@ -6,9 +6,9 @@
 // all of that: it reads scenes, and its only write methods are switchScene,
 // setVisibility, addMediaSource (a browser source or media source showing a
 // Broadside media URL) and removeMediaSource (only sources showing one).
-// Nothing
-// else here sends a Streamlabs method
-// name chosen by anyone but this file — keep it that way. A generic "call any
+// addMediaSource is also the one place that calls something undocumented: the
+// editor's own "new source" command (see there). Nothing here sends a
+// Streamlabs method name chosen by anyone but this file — keep it that way. A generic "call any
 // method" escape hatch would turn a mod's panel into full control of the
 // streamer's broadcast.
 
@@ -186,13 +186,19 @@ export class StreamlabsClient {
    *  the relay built from its own origin. Either way it's silent and stopped
    *  while hidden, and starts over each time it's shown.
    *   - An image: a browser source on the media page, which lays it out.
-   *     Left at Streamlabs' default placement: resizing a browser source
-   *     straight after creating it (stretchToScreen) left it drawing nothing,
-   *     most likely because Streamlabs doesn't know its size yet.
    *   - A video: a native media source, since Streamlabs' browser can't
    *     decode every video (an HEVC phone clip played sound but no picture).
    *     Its sound goes to the mixer like any media source. Placed with an
-   *     explicit transform, which needs no size from Streamlabs. */
+   *     explicit transform worked out by the relay.
+   *
+   *  How it's created matters. A source made with the documented
+   *  Scene.createAndAddSource played its sound but drew nothing, with or
+   *  without Dual Output, while a hand-made source with the same URL drew
+   *  fine. So this first uses the command Streamlabs' own Add Source window
+   *  runs (EditorCommandsService "CreateNewItemCommand"), which the remote API
+   *  reaches through an undocumented pass-through to its internal services.
+   *  If a Streamlabs version doesn't have it, it falls back to the documented
+   *  call. */
   async addMediaSource(
     sceneId: string,
     name: string,
@@ -202,38 +208,55 @@ export class StreamlabsClient {
   ): Promise<void> {
     const scene = (await this.call('ScenesService', 'getScene', [sceneId])) as RawScene | null;
     if (!scene) throw new StreamlabsError('That scene no longer exists.');
-    const sceneResource = scene.resourceId || `Scene${JSON.stringify([sceneId])}`;
-    if (media.kind === 'image') {
-      await this.call(sceneResource, 'createAndAddSource', [
-        name,
-        'browser_source',
-        {
-          url: media.url,
-          width: MEDIA_SOURCE_SIZE.width,
-          height: MEDIA_SOURCE_SIZE.height,
-          reroute_audio: true,
-          shutdown: true,
-          restart_when_active: true,
-        },
-      ]);
-      return;
-    }
-    const item = (await this.call(sceneResource, 'createAndAddSource', [
+
+    const [type, settings] =
+      media.kind === 'image'
+        ? [
+            'browser_source',
+            {
+              url: media.url,
+              width: MEDIA_SOURCE_SIZE.width,
+              height: MEDIA_SOURCE_SIZE.height,
+              reroute_audio: true,
+              shutdown: true,
+              restart_when_active: true,
+            },
+          ]
+        : [
+            'ffmpeg_source',
+            {
+              is_local_file: false,
+              input: media.url,
+              looping: media.loop,
+              restart_on_activate: true,
+              close_when_inactive: true,
+              clear_on_media_end: true,
+            },
+          ];
+
+    let created = true;
+    await this.call('EditorCommandsService', 'executeCommand', [
+      'CreateNewItemCommand',
+      sceneId,
       name,
-      'ffmpeg_source',
-      {
-        is_local_file: false,
-        input: media.url,
-        looping: media.loop,
-        restart_on_activate: true,
-        close_when_inactive: true,
-        clear_on_media_end: true,
-      },
-    ])) as RawNode | null;
+      type,
+      settings,
+      { sourceAddOptions: {}, display: 'horizontal' },
+    ]).catch(() => {
+      created = false;
+    });
+    if (!created) {
+      await this.call(scene.resourceId || `Scene${JSON.stringify([sceneId])}`, 'createAndAddSource', [name, type, settings]);
+    }
+
+    if (media.kind !== 'video') return;
+    // Found by name, which the relay made unique: the editor command's
+    // return value isn't something the remote API can send back.
+    const after = (await this.call('ScenesService', 'getScene', [sceneId]).catch(() => null)) as RawScene | null;
+    const node = after?.nodes?.find((n) => n.name === name && n.sceneNodeType !== 'folder');
     // Best effort: if the transform doesn't take, the video still plays, at
     // its own size from the top-left corner.
-    const resource = item?.resourceId || (item?.id ? itemResource(sceneId, item) : null);
-    if (resource) await this.call(resource, 'setTransform', [media.placement]).catch(() => null);
+    if (node) await this.call(itemResource(sceneId, node), 'setTransform', [media.placement]).catch(() => null);
   }
 
   /** Write action 4 of 4. Removes a source from a scene, but only one whose
