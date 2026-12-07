@@ -75,7 +75,7 @@ export async function POST(req: NextRequest) {
     if (!snapshot?.scenes.some((s) => s.id === command.args.sceneId)) return reply({ error: 'unknown-scene' }, 404);
     const { data: media, error: mediaErr } = await sb
       .from('stream_control_media')
-      .select('name, access_key')
+      .select('name, access_key, kind, width, height')
       .eq('id', command.args.mediaId)
       .eq('stream_id', session.streamId)
       .eq('status', 'ready')
@@ -84,7 +84,14 @@ export async function POST(req: NextRequest) {
     if (!media) return reply({ error: 'unknown-media' }, 404);
     // The relay gets the key and the source name from here, never from the
     // person asking.
-    args = { ...command.args, key: media.access_key, name: `${MEDIA_SOURCE_PREFIX}${media.name}`.slice(0, 150) };
+    args = {
+      ...command.args,
+      key: media.access_key,
+      name: `${MEDIA_SOURCE_PREFIX}${media.name}`.slice(0, 150),
+      kind: media.kind === 'video' ? 'video' : 'image',
+      width: media.width ?? null,
+      height: media.height ?? null,
+    };
     targetName = media.name;
   } else if (command.kind === 'remove_media') {
     const item = snapshot?.scenes

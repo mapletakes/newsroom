@@ -71,6 +71,33 @@ function putFile(url: string, file: File, onProgress: (fraction: number) => void
   });
 }
 
+/** The file's pixel size, read locally before upload so a video can be
+ *  placed in its spot. Null if this browser can't read it (an HEVC video in a
+ *  browser without HEVC, say); the relay then assumes 1920×1080. */
+function measure(file: File): Promise<{ width: number; height: number } | null> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const done = (size: { width: number; height: number } | null) => {
+      clearTimeout(timer);
+      URL.revokeObjectURL(url);
+      resolve(size && size.width > 0 && size.height > 0 ? size : null);
+    };
+    const timer = setTimeout(() => done(null), 5000);
+    if (file.type.startsWith('video/')) {
+      const v = document.createElement('video');
+      v.preload = 'metadata';
+      v.onloadedmetadata = () => done({ width: v.videoWidth, height: v.videoHeight });
+      v.onerror = () => done(null);
+      v.src = url;
+    } else {
+      const img = new Image();
+      img.onload = () => done({ width: img.naturalWidth, height: img.naturalHeight });
+      img.onerror = () => done(null);
+      img.src = url;
+    }
+  });
+}
+
 const formatSize = (bytes: number | null) =>
   bytes === null ? '' : bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.ceil(bytes / 1024)} KB`;
 
@@ -99,10 +126,12 @@ export function MediaLibrary({
   const upload = useMutation({
     mutationFn: async () => {
       if (!file) throw new Error('Pick a file first.');
+      const size = await measure(file);
       const started = await api('/api/stream-control/media', 'POST', {
         name: name.trim() || file.name.replace(/\.[^.]+$/, ''),
         mime: file.type,
         bytes: file.size,
+        ...(size ?? {}),
       });
       setProgress(0);
       await putFile(String(started.uploadUrl), file, setProgress);
@@ -144,8 +173,9 @@ export function MediaLibrary({
   return (
     <div className="space-y-4">
       <p className="text-sm text-ink/70 leading-relaxed max-w-prose">
-        Upload an image or video (up to 50 MB) and add it to a scene. Videos play with sound, start over each time
-        they&apos;re shown, and are silent while hidden.
+        Upload an image or video (up to 50 MB) and add it to a scene. Videos play with sound through the Streamlabs
+        mixer, start over each time they&apos;re shown, and are silent while hidden. Positions assume a 1920×1080
+        canvas.
       </p>
 
       <fieldset className="border-2 border-ink/20 p-3 space-y-3">

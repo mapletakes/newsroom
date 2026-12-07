@@ -4,8 +4,9 @@
 // The token this connects with can do anything to the stream, going live and
 // deleting scenes included. This class is the line that keeps mods away from
 // all of that: it reads scenes, and its only write methods are switchScene,
-// setVisibility, addMediaSource (a browser source on Broadside's own media
-// page) and removeMediaSource (only sources pointing at that page). Nothing
+// setVisibility, addMediaSource (a browser source or media source showing a
+// Broadside media URL) and removeMediaSource (only sources showing one).
+// Nothing
 // else here sends a Streamlabs method
 // name chosen by anyone but this file — keep it that way. A generic "call any
 // method" escape hatch would turn a mod's panel into full control of the
@@ -181,30 +182,62 @@ export class StreamlabsClient {
     await this.call(itemResource(sceneId, node), 'setVisibility', [visible]);
   }
 
-  /** Write action 3 of 4. Adds a browser source showing `url`, which the relay
-   *  built from its own origin and the media page path. Its audio goes through
-   *  Streamlabs ("control audio via OBS"), so chat hears a video; it shuts
-   *  down while hidden, so a hidden video makes no sound, and restarts each
-   *  time it's shown. */
-  async addMediaSource(sceneId: string, name: string, url: string): Promise<void> {
+  /** Write action 3 of 4. Adds a source showing a Broadside media URL, which
+   *  the relay built from its own origin. Either way it's silent and stopped
+   *  while hidden, and starts over each time it's shown.
+   *   - An image: a browser source on the media page, which lays it out.
+   *     Left at Streamlabs' default placement: resizing a browser source
+   *     straight after creating it (stretchToScreen) left it drawing nothing,
+   *     most likely because Streamlabs doesn't know its size yet.
+   *   - A video: a native media source, since Streamlabs' browser can't
+   *     decode every video (an HEVC phone clip played sound but no picture).
+   *     Its sound goes to the mixer like any media source. Placed with an
+   *     explicit transform, which needs no size from Streamlabs. */
+  async addMediaSource(
+    sceneId: string,
+    name: string,
+    media:
+      | { kind: 'image'; url: string }
+      | { kind: 'video'; url: string; loop: boolean; placement: { position: { x: number; y: number }; scale: { x: number; y: number } } },
+  ): Promise<void> {
     const scene = (await this.call('ScenesService', 'getScene', [sceneId])) as RawScene | null;
     if (!scene) throw new StreamlabsError('That scene no longer exists.');
-    await this.call(scene.resourceId || `Scene${JSON.stringify([sceneId])}`, 'createAndAddSource', [
+    const sceneResource = scene.resourceId || `Scene${JSON.stringify([sceneId])}`;
+    if (media.kind === 'image') {
+      await this.call(sceneResource, 'createAndAddSource', [
+        name,
+        'browser_source',
+        {
+          url: media.url,
+          width: MEDIA_SOURCE_SIZE.width,
+          height: MEDIA_SOURCE_SIZE.height,
+          reroute_audio: true,
+          shutdown: true,
+          restart_when_active: true,
+        },
+      ]);
+      return;
+    }
+    const item = (await this.call(sceneResource, 'createAndAddSource', [
       name,
-      'browser_source',
+      'ffmpeg_source',
       {
-        url,
-        width: MEDIA_SOURCE_SIZE.width,
-        height: MEDIA_SOURCE_SIZE.height,
-        reroute_audio: true,
-        shutdown: true,
-        restart_when_active: true,
+        is_local_file: false,
+        input: media.url,
+        looping: media.loop,
+        restart_on_activate: true,
+        close_when_inactive: true,
+        clear_on_media_end: true,
       },
-    ]);
+    ])) as RawNode | null;
+    // Best effort: if the transform doesn't take, the video still plays, at
+    // its own size from the top-left corner.
+    const resource = item?.resourceId || (item?.id ? itemResource(sceneId, item) : null);
+    if (resource) await this.call(resource, 'setTransform', [media.placement]).catch(() => null);
   }
 
-  /** Write action 4 of 4. Removes a source from a scene, but only a browser
-   *  source whose URL starts with `allowedUrlPrefix` (the media page): the
+  /** Write action 4 of 4. Removes a source from a scene, but only one whose
+   *  URL starts with `allowedUrlPrefix` (Broadside's media URLs): the
    *  name is never trusted, so nothing a person built in Streamlabs can be
    *  removed through this. */
   async removeMediaSource(sceneId: string, itemId: string, allowedUrlPrefix: string): Promise<void> {
@@ -214,9 +247,11 @@ export class StreamlabsClient {
     if (!node) throw new StreamlabsError('That source is no longer in the scene.');
     if (node.sceneNodeType === 'folder' || !node.sourceId) throw new StreamlabsError('Only added media can be removed.');
     const settings = (await this.call(`Source${JSON.stringify([node.sourceId])}`, 'getSettings')) as
-      | { url?: unknown }
+      | { url?: unknown; input?: unknown }
       | null;
-    if (typeof settings?.url !== 'string' || !settings.url.startsWith(allowedUrlPrefix)) {
+    // A browser source keeps its address in `url`, a media source in `input`.
+    const shown = typeof settings?.url === 'string' ? settings.url : settings?.input;
+    if (typeof shown !== 'string' || !shown.startsWith(allowedUrlPrefix)) {
       throw new StreamlabsError('Only added media can be removed.');
     }
     await this.call(itemResource(sceneId, node), 'remove');

@@ -42,7 +42,7 @@ describe('/sc/<id>', () => {
     expect(html).toContain('autoplay');
     expect(html).not.toContain('muted');
     expect(html).toContain('onended="this.remove()"');
-    expect(html).toContain('bottom:4%');
+    expect(html).toContain('top:68%;width:70%;height:28%');
   });
 
   it('loops when asked', async () => {

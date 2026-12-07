@@ -4,7 +4,9 @@
 
 import {
   MEDIA_PAGE_PATH,
+  mediaFileUrl,
   mediaPageUrl,
+  mediaPlacement,
   parseStoredAddMediaArgs,
   type ControlSnapshot,
 } from '@/lib/stream-control-shared';
@@ -125,7 +127,18 @@ export function createRelay(cb: RelayCallbacks, deps: Deps = defaultDeps()) {
         // Built here, from this page's own origin: whatever the command says,
         // the source can only ever show Broadside's media page.
         const suffix = cmd.id.replace(/[^0-9a-f]/gi, '').slice(0, 4);
-        await client.addMediaSource(args.sceneId, `${args.name} (${suffix})`, mediaPageUrl(deps.origin, args));
+        await client.addMediaSource(
+          args.sceneId,
+          `${args.name} (${suffix})`,
+          args.kind === 'video'
+            ? {
+                kind: 'video',
+                url: mediaFileUrl(deps.origin, args),
+                loop: args.loop,
+                placement: mediaPlacement(args.position, args.width, args.height),
+              }
+            : { kind: 'image', url: mediaPageUrl(deps.origin, args) },
+        );
         return { ok: true, text: `${cmd.actor_login} added ${args.name.slice(0, 80)} to ${sceneName(args.sceneId)}` };
       }
       if (cmd.kind === 'remove_media' && typeof a.sceneId === 'string' && typeof a.itemId === 'string' && deps.origin) {

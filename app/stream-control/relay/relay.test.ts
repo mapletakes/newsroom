@@ -185,17 +185,31 @@ describe('relay', () => {
       loop: true,
       key: 'k'.repeat(32),
       name: 'Broadside · Fog',
+      kind: 'image',
+      width: 800,
+      height: 600,
     };
 
-    it('adds a browser source pointing at its own media page, never anywhere else', async () => {
+    it('adds an image on its own media page, never anywhere else', async () => {
       const t = setup({ commands: [[add({ ...goodArgs, url: 'https://evil.test/' })]] });
       t.relay.start('tok');
       await flush();
-      expect(t.client.addMediaSource).toHaveBeenCalledWith(
-        'brb',
-        'Broadside · Fog (c9ab)',
-        `https://broadside.test/sc/${mediaId}?k=${'k'.repeat(32)}&p=lower-third&loop=1`,
-      );
+      expect(t.client.addMediaSource).toHaveBeenCalledWith('brb', 'Broadside · Fog (c9ab)', {
+        kind: 'image',
+        url: `https://broadside.test/sc/${mediaId}?k=${'k'.repeat(32)}&p=lower-third&loop=1`,
+      });
+    });
+
+    it('adds a video from its own file URL, placed in its spot', async () => {
+      const t = setup({ commands: [[add({ ...goodArgs, kind: 'video', width: 1920, height: 1080, position: 'full', loop: false })]] });
+      t.relay.start('tok');
+      await flush();
+      expect(t.client.addMediaSource).toHaveBeenCalledWith('brb', 'Broadside · Fog (c9ab)', {
+        kind: 'video',
+        url: `https://broadside.test/sc/${mediaId}/file?k=${'k'.repeat(32)}`,
+        loop: false,
+        placement: { position: { x: 0, y: 0 }, scale: { x: 1, y: 1 } },
+      });
     });
 
     it.each([
@@ -203,6 +217,8 @@ describe('relay', () => {
       ['a key with URL characters', { key: 'a'.repeat(31) + '&p=x' }],
       ['an unknown position', { position: 'everywhere' }],
       ['a name without the Broadside prefix', { name: 'Camera' }],
+      ['an unknown kind', { kind: 'html' }],
+      ['a nonsense size', { width: -5 }],
     ])('refuses %s', async (_, bad) => {
       const t = setup({ commands: [[add({ ...goodArgs, ...bad })]] });
       t.relay.start('tok');

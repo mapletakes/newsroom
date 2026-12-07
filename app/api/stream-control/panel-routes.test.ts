@@ -217,7 +217,7 @@ describe('POST commands: media', () => {
     state.access = switcher;
     state.results = {
       stream_control_state: [onlineState()],
-      stream_control_media: [{ data: { name: 'Fog', access_key: 'secret-key-from-db' } }],
+      stream_control_media: [{ data: { name: 'Fog', access_key: 'secret-key-from-db', kind: 'video', width: 1280, height: 720 } }],
       stream_control_commands: [{ data: { ...commandRow, kind: 'add_media' } }],
     };
     const res = await post({
@@ -227,7 +227,17 @@ describe('POST commands: media', () => {
     expect(res.status).toBe(201);
     expect(inserted()[0]).toMatchObject({
       kind: 'add_media',
-      args: { sceneId: 'brb', mediaId, position: 'center', loop: false, key: 'secret-key-from-db', name: 'Broadside · Fog' },
+      args: {
+        sceneId: 'brb',
+        mediaId,
+        position: 'center',
+        loop: false,
+        key: 'secret-key-from-db',
+        name: 'Broadside · Fog',
+        kind: 'video',
+        width: 1280,
+        height: 720,
+      },
       target_name: 'Fog',
     });
     expect((inserted()[0] as { args: Record<string, unknown> }).args).not.toHaveProperty('url');

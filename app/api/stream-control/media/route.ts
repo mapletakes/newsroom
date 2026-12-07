@@ -51,6 +51,10 @@ export async function POST(req: NextRequest) {
   if (!type) return reply({ error: 'unsupported-type' }, 400);
   if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return reply({ error: 'invalid' }, 400);
   if (bytes > MAX_MEDIA_BYTES) return reply({ error: 'too-large' }, 413);
+  // Measured in the uploader's browser, so only ever a hint for placement.
+  const dimension = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 16384 ? v : null);
+  const width = dimension(body?.width);
+  const height = dimension(body?.height);
 
   const limit = await checkRateLimit('control', hashKey(`${session.streamId}:${session.accountId}`));
   if (!limit.ok) return reply({ error: 'rate-limited', retryAfterSeconds: limit.retryAfterSeconds }, 429);
@@ -72,6 +76,8 @@ export async function POST(req: NextRequest) {
     kind: type.kind,
     mime: body.mime,
     storage_path: path,
+    width: width && height ? width : null,
+    height: width && height ? height : null,
     access_key: newMediaKey(),
     uploaded_by_account_id: session.accountId,
     uploaded_by_login: sessionLogin(session),

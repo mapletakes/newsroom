@@ -146,7 +146,15 @@ export type StoredAddMediaArgs = {
   loop: boolean;
   key: string;
   name: string;
+  /** Images show through the media page in a browser source; videos play in
+   *  a native media source (Streamlabs' browser can't decode every video). */
+  kind: 'image' | 'video';
+  /** Pixel size, when the uploader's browser could read it. */
+  width: number | null;
+  height: number | null;
 };
+
+const isDimension = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 16384;
 
 export function parseStoredAddMediaArgs(raw: unknown): StoredAddMediaArgs | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -155,7 +163,14 @@ export function parseStoredAddMediaArgs(raw: unknown): StoredAddMediaArgs | null
   if (!(MEDIA_POSITIONS as readonly unknown[]).includes(a.position)) return null;
   if (typeof a.key !== 'string' || !KEY_RE.test(a.key)) return null;
   if (typeof a.name !== 'string' || !isMediaSourceName(a.name) || a.name.length > MAX_NAME_LENGTH) return null;
+  if (a.kind !== 'image' && a.kind !== 'video') return null;
+  const width = a.width === null || a.width === undefined ? null : a.width;
+  const height = a.height === null || a.height === undefined ? null : a.height;
+  if ((width !== null && !isDimension(width)) || (height !== null && !isDimension(height))) return null;
   return {
+    kind: a.kind,
+    width,
+    height,
     sceneId: a.sceneId,
     mediaId: a.mediaId,
     position: a.position as MediaPosition,
@@ -172,6 +187,55 @@ export function mediaPageUrl(origin: string, args: Pick<StoredAddMediaArgs, 'med
   u.searchParams.set('p', args.position);
   if (args.loop) u.searchParams.set('loop', '1');
   return u.toString();
+}
+
+/** Where a video's media source is fetched from: a redirect to a fresh signed
+ *  Storage URL, so the source keeps working after any one signed URL expires. */
+export function mediaFileUrl(origin: string, args: Pick<StoredAddMediaArgs, 'mediaId' | 'key'>): string {
+  const u = new URL(`${MEDIA_PAGE_PATH}${args.mediaId}/file`, origin);
+  u.searchParams.set('k', args.key);
+  return u.toString();
+}
+
+/** The canvas media is laid out on. */
+export const MEDIA_CANVAS = { width: 1920, height: 1080 };
+
+/** Each position's box on the canvas, as fractions. The media page's CSS uses
+ *  the same boxes, so an image and a video at one position line up. */
+export const MEDIA_BOXES: Record<
+  MediaPosition,
+  { x: number; y: number; w: number; h: number; alignX: 'left' | 'center' | 'right'; alignY: 'top' | 'center' | 'bottom' }
+> = {
+  full: { x: 0, y: 0, w: 1, h: 1, alignX: 'center', alignY: 'center' },
+  center: { x: 0.2, y: 0.2, w: 0.6, h: 0.6, alignX: 'center', alignY: 'center' },
+  'lower-third': { x: 0.15, y: 0.68, w: 0.7, h: 0.28, alignX: 'center', alignY: 'bottom' },
+  'top-left': { x: 0.03, y: 0.04, w: 0.32, h: 0.32, alignX: 'left', alignY: 'top' },
+  'top-right': { x: 0.65, y: 0.04, w: 0.32, h: 0.32, alignX: 'right', alignY: 'top' },
+  'bottom-left': { x: 0.03, y: 0.64, w: 0.32, h: 0.32, alignX: 'left', alignY: 'bottom' },
+  'bottom-right': { x: 0.65, y: 0.64, w: 0.32, h: 0.32, alignX: 'right', alignY: 'bottom' },
+};
+
+/** The transform that fits media of this size into its position's box,
+ *  keeping its shape, on a 1920×1080 canvas. Unknown sizes count as 1080p. */
+export function mediaPlacement(
+  position: MediaPosition,
+  width: number | null,
+  height: number | null,
+): { position: { x: number; y: number }; scale: { x: number; y: number } } {
+  const w = width ?? MEDIA_CANVAS.width;
+  const h = height ?? MEDIA_CANVAS.height;
+  const box = MEDIA_BOXES[position];
+  const bx = box.x * MEDIA_CANVAS.width;
+  const by = box.y * MEDIA_CANVAS.height;
+  const bw = box.w * MEDIA_CANVAS.width;
+  const bh = box.h * MEDIA_CANVAS.height;
+  const scale = Math.min(bw / w, bh / h);
+  const dw = w * scale;
+  const dh = h * scale;
+  const x = box.alignX === 'left' ? bx : box.alignX === 'right' ? bx + bw - dw : bx + (bw - dw) / 2;
+  const y = box.alignY === 'top' ? by : box.alignY === 'bottom' ? by + bh - dh : by + (bh - dh) / 2;
+  const round = (n: number) => Math.round(n * 1000) / 1000;
+  return { position: { x: round(x), y: round(y) }, scale: { x: round(scale), y: round(scale) } };
 }
 
 /** Validates any panel request: the two scene actions, or the two media ones. */

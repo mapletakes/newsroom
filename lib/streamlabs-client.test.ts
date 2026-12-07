@@ -185,9 +185,9 @@ describe('StreamlabsClient', () => {
       };
     };
 
-    it('adds a browser source with its audio sent through Streamlabs, and leaves its placement alone', async () => {
+    it('adds an image as a browser source, and leaves its placement alone', async () => {
       const { client, fake } = await connected(withMedia(`${prefix}x`));
-      await client.addMediaSource('scene-live', 'Broadside · Fog (ab12)', `${prefix}m?k=key`);
+      await client.addMediaSource('scene-live', 'Broadside · Fog (ab12)', { kind: 'image', url: `${prefix}m?k=key` });
       const create = fake.sent.find((m) => m.method === 'createAndAddSource')!;
       expect(create.params.resource).toBe('Scene["scene-live"]');
       expect(create.params.args).toEqual([
@@ -196,6 +196,43 @@ describe('StreamlabsClient', () => {
         { url: `${prefix}m?k=key`, width: 1920, height: 1080, reroute_audio: true, shutdown: true, restart_when_active: true },
       ]);
       expect(fake.sent.map((m) => m.method)).not.toContain('stretchToScreen');
+      expect(fake.sent.map((m) => m.method)).not.toContain('setTransform');
+    });
+
+    it('adds a video as a native media source, then places it', async () => {
+      const handlers = { ...withMedia(`${prefix}x`), 'SceneItem.*': () => true };
+      const { client, fake } = await connected(handlers);
+      const placement = { position: { x: 10, y: 20 }, scale: { x: 0.5, y: 0.5 } };
+      await client.addMediaSource('scene-live', 'Broadside · Clip (ab12)', {
+        kind: 'video',
+        url: `${prefix}m/file?k=key`,
+        loop: false,
+        placement,
+      });
+      const create = fake.sent.find((m) => m.method === 'createAndAddSource')!;
+      expect(create.params.args).toEqual([
+        'Broadside · Clip (ab12)',
+        'ffmpeg_source',
+        {
+          is_local_file: false,
+          input: `${prefix}m/file?k=key`,
+          looping: false,
+          restart_on_activate: true,
+          close_when_inactive: true,
+          clear_on_media_end: true,
+        },
+      ]);
+      expect(fake.sent.at(-1)).toMatchObject({
+        method: 'setTransform',
+        params: { resource: 'SceneItem["scene-live","new","src-new"]', args: [placement] },
+      });
+    });
+
+    it('removes a media source whose input is a Broadside media URL', async () => {
+      const handlers = { ...withMedia('unused'), 'Source["src-media"].getSettings': () => ({ input: `${prefix}abc/file?k=1` }) };
+      const { client, fake } = await connected(handlers);
+      await client.removeMediaSource('scene-live', 'media', prefix);
+      expect(fake.sent.at(-1)).toMatchObject({ method: 'remove' });
     });
 
     it('removes a source pointing at the media page', async () => {

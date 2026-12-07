@@ -26,6 +26,7 @@ import {
   getStreamControlAccess,
   isRelayOnline,
   parseCommand,
+  mediaPlacement,
   parsePanelCommand,
   parseRuleInput,
   parseSnapshot,
@@ -221,5 +222,29 @@ describe('parsePanelCommand', () => {
     expect(
       parseRuleInput({ trigger: 'level', level: 5, command: { kind: 'add_media', args: { sceneId: 's', mediaId, position: 'full' } } }),
     ).toBeNull();
+  });
+});
+
+describe('mediaPlacement', () => {
+  it('fills the canvas with a 1080p video at full screen', () => {
+    expect(mediaPlacement('full', 1920, 1080)).toEqual({ position: { x: 0, y: 0 }, scale: { x: 1, y: 1 } });
+  });
+
+  it('fits a 720p video in the bottom-right box, against the corner', () => {
+    // Box: 614.4 × 345.6 at (1248, 691.2). 1280×720 scales by 0.48 to fill it.
+    expect(mediaPlacement('bottom-right', 1280, 720)).toEqual({ position: { x: 1248, y: 691.2 }, scale: { x: 0.48, y: 0.48 } });
+  });
+
+  it('keeps a portrait video’s shape, centred in its box', () => {
+    // Centre box: 1152 × 648 at (384, 216). A 1080×1920 phone clip is limited
+    // by height: scale 0.3375, 364.5 wide, centred.
+    const { position, scale } = mediaPlacement('center', 1080, 1920);
+    expect(scale.x).toBe(0.338);
+    expect(position.y).toBe(216);
+    expect(position.x).toBeCloseTo(384 + (1152 - 364.5) / 2, 0);
+  });
+
+  it('treats an unknown size as 1080p', () => {
+    expect(mediaPlacement('full', null, null)).toEqual(mediaPlacement('full', 1920, 1080));
   });
 });
