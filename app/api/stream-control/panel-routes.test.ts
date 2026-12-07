@@ -51,10 +51,10 @@ import { broadcastStreamControlCommand } from '@/lib/realtime';
 import { GET as getLog, POST as postCommand } from './commands/route';
 import { GET as getState } from './state/route';
 
-const full = { enabled: true, canSwitchScenes: true, canToggleSources: true, canRunRelay: true };
-const switcher = { enabled: true, canSwitchScenes: true, canToggleSources: false, canRunRelay: false };
-const toggler = { enabled: true, canSwitchScenes: false, canToggleSources: true, canRunRelay: false };
-const noGrants = { enabled: true, canSwitchScenes: false, canToggleSources: false, canRunRelay: false };
+const full = { enabled: true, canSwitchScenes: true, canToggleSources: true, canManageRules: true, canRunRelay: true };
+const switcher = { enabled: true, canSwitchScenes: true, canToggleSources: false, canManageRules: false, canRunRelay: false };
+const toggler = { enabled: true, canSwitchScenes: false, canToggleSources: true, canManageRules: false, canRunRelay: false };
+const noGrants = { enabled: true, canSwitchScenes: false, canToggleSources: false, canManageRules: false, canRunRelay: false };
 
 const snapshot = {
   activeSceneId: 'live',
@@ -207,6 +207,47 @@ describe('POST commands', () => {
     state.results = { stream_control_state: [onlineState()] };
     const res = await post({ kind: 'set_visibility', args: { sceneId: 'brb', itemId: 'logo', visible: false } });
     expect([res.status, (await res.json()).error]).toEqual([409, 'not-live-scene']);
+  });
+});
+
+describe('POST commands: media', () => {
+  const mediaId = '44444444-4444-4444-8444-444444444444';
+
+  it('fills in the key and source name itself, ignoring any the person sent', async () => {
+    state.access = switcher;
+    state.results = {
+      stream_control_state: [onlineState()],
+      stream_control_media: [{ data: { name: 'Fog', access_key: 'secret-key-from-db' } }],
+      stream_control_commands: [{ data: { ...commandRow, kind: 'add_media' } }],
+    };
+    const res = await post({
+      kind: 'add_media',
+      args: { sceneId: 'brb', mediaId, position: 'center', loop: false, key: 'mine', name: 'Camera', url: 'https://evil.test' },
+    });
+    expect(res.status).toBe(201);
+    expect(inserted()[0]).toMatchObject({
+      kind: 'add_media',
+      args: { sceneId: 'brb', mediaId, position: 'center', loop: false, key: 'secret-key-from-db', name: 'Broadside · Fog' },
+      target_name: 'Fog',
+    });
+    expect((inserted()[0] as { args: Record<string, unknown> }).args).not.toHaveProperty('url');
+  });
+
+  it('refuses media that isn’t this channel’s or isn’t uploaded yet', async () => {
+    state.results = { stream_control_state: [onlineState()], stream_control_media: [{ data: null }] };
+    const res = await post({ kind: 'add_media', args: { sceneId: 'brb', mediaId, position: 'center' } });
+    expect([res.status, (await res.json()).error]).toEqual([404, 'unknown-media']);
+  });
+
+  it('only removes sources that were added as media', async () => {
+    state.results = { stream_control_state: [onlineState()] };
+    expect((await post({ kind: 'remove_media', args: { sceneId: 'live', itemId: 'cam' } })).status).toBe(404);
+    expect(inserted()).toHaveLength(0);
+  });
+
+  it('is open to anyone with stream control, and nobody else', async () => {
+    state.access = noGrants;
+    expect((await post({ kind: 'remove_media', args: { sceneId: 'live', itemId: 'cam' } })).status).toBe(403);
   });
 });
 

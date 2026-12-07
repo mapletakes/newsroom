@@ -127,8 +127,10 @@ export function RelayView({ streamId }: { streamId: string }) {
           <h1 className="font-display text-3xl font-bold mb-2">Stream control relay</h1>
           <p className="text-ink/70 leading-relaxed max-w-prose">
             Keep this tab open on the PC that runs Streamlabs while you stream. It passes your mods&apos;
-            scene switches and show/hide requests to Streamlabs. It can only do those two things: nothing
-            sent through it can delete, rename, go live or end your stream.
+            scene switches, show/hide requests and uploaded media to Streamlabs. Media is added as a browser
+            source showing only Broadside&apos;s media page, and the only thing it can remove is media it
+            added. Nothing sent through it can delete or rename your own scenes and sources, go live or end
+            your stream.
           </p>
         </section>
 

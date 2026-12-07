@@ -26,6 +26,8 @@ import {
   getStreamControlAccess,
   isRelayOnline,
   parseCommand,
+  parsePanelCommand,
+  parseRuleInput,
   parseSnapshot,
 } from './stream-control';
 import type { Session } from './session';
@@ -195,5 +197,29 @@ describe('accessAllows', () => {
   it('maps each command kind to its grant', () => {
     expect(accessAllows(access, 'switch_scene')).toBe(true);
     expect(accessAllows(access, 'set_visibility')).toBe(false);
+  });
+});
+
+describe('parsePanelCommand', () => {
+  const mediaId = '66666666-6666-4666-8666-666666666666';
+
+  it('keeps only the fields a person may set on add_media', () => {
+    expect(
+      parsePanelCommand({ kind: 'add_media', args: { sceneId: 's', mediaId, position: 'full', key: 'x', url: 'y' } }),
+    ).toEqual({ kind: 'add_media', args: { sceneId: 's', mediaId, position: 'full', loop: false } });
+  });
+
+  it.each([
+    ['a non-uuid media id', { kind: 'add_media', args: { sceneId: 's', mediaId: 'abc', position: 'full' } }],
+    ['an unknown position', { kind: 'add_media', args: { sceneId: 's', mediaId, position: 'side' } }],
+    ['remove without an item', { kind: 'remove_media', args: { sceneId: 's' } }],
+  ])('rejects %s', (_, raw) => {
+    expect(parsePanelCommand(raw)).toBeNull();
+  });
+
+  it('keeps media out of hype train rules', () => {
+    expect(
+      parseRuleInput({ trigger: 'level', level: 5, command: { kind: 'add_media', args: { sceneId: 's', mediaId, position: 'full' } } }),
+    ).toBeNull();
   });
 });

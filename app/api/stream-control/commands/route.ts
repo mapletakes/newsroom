@@ -6,7 +6,9 @@ import {
   COMMAND_COLUMNS,
   accessAllows,
   isRelayOnline,
-  parseCommand,
+  MEDIA_SOURCE_PREFIX,
+  isMediaSourceName,
+  parsePanelCommand,
   parseSnapshot,
   resolveTarget,
   toControlRecord,
@@ -40,13 +42,14 @@ export async function GET() {
 // now), and that the target is something the relay last reported. Sources can
 // only be toggled in the live scene: that's what the panel offers, and a
 // toggle aimed at a scene that has just been switched away from is almost
-// certainly a stale click.
+// certainly a stale click. Media can be added to any scene, and removed only
+// from sources the relay added (the relay checks that again itself).
 export async function POST(req: NextRequest) {
   const guard = await requireStreamControl();
   if (!guard.ok) return guard.response;
   const { session, access } = guard;
 
-  const command = parseCommand(await req.json().catch(() => null));
+  const command = parsePanelCommand(await req.json().catch(() => null));
   if (!command) return reply({ error: 'invalid command' }, 400);
   if (!accessAllows(access, command.kind)) return reply({ error: 'forbidden' }, 403);
 
@@ -65,16 +68,42 @@ export async function POST(req: NextRequest) {
   if (!isRelayOnline(state?.relay_seen_at)) return reply({ error: 'relay-offline' }, 409);
   if (state?.streamlabs_connected !== true) return reply({ error: 'streamlabs-disconnected' }, 409);
 
-  const target = resolveTarget(parseSnapshot(state.snapshot), command, { liveOnly: true });
-  if (!target.ok) return reply({ error: target.error }, target.status);
-  const targetName = target.name;
+  const snapshot = parseSnapshot(state.snapshot);
+  let args: Record<string, unknown> = command.args;
+  let targetName: string;
+  if (command.kind === 'add_media') {
+    if (!snapshot?.scenes.some((s) => s.id === command.args.sceneId)) return reply({ error: 'unknown-scene' }, 404);
+    const { data: media, error: mediaErr } = await sb
+      .from('stream_control_media')
+      .select('name, access_key')
+      .eq('id', command.args.mediaId)
+      .eq('stream_id', session.streamId)
+      .eq('status', 'ready')
+      .maybeSingle();
+    if (mediaErr) return reply({ error: mediaErr.message }, 500);
+    if (!media) return reply({ error: 'unknown-media' }, 404);
+    // The relay gets the key and the source name from here, never from the
+    // person asking.
+    args = { ...command.args, key: media.access_key, name: `${MEDIA_SOURCE_PREFIX}${media.name}`.slice(0, 150) };
+    targetName = media.name;
+  } else if (command.kind === 'remove_media') {
+    const item = snapshot?.scenes
+      .find((s) => s.id === command.args.sceneId)
+      ?.items.find((i) => i.id === command.args.itemId);
+    if (!item || item.type !== 'item' || !isMediaSourceName(item.name)) return reply({ error: 'unknown-source' }, 404);
+    targetName = item.name;
+  } else {
+    const target = resolveTarget(snapshot, command, { liveOnly: true });
+    if (!target.ok) return reply({ error: target.error }, target.status);
+    targetName = target.name;
+  }
 
   const { data: row, error } = await sb
     .from('stream_control_commands')
     .insert({
       stream_id: session.streamId,
       kind: command.kind,
-      args: command.args,
+      args,
       actor_account_id: session.accountId,
       actor_login: sessionLogin(session),
       target_name: targetName || null,

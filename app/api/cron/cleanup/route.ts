@@ -5,6 +5,7 @@ import { ARCHIVE_BUCKET } from '@/lib/archive';
 import { purgeExpiredSuspiciousLog } from '@/lib/suspicious-log';
 import { purgeExpiredChatterFlags } from '@/lib/chatter-flags';
 import { STREAM_CONTROL_RETENTION_MS } from '@/lib/stream-control';
+import { MEDIA_BUCKET, PENDING_MEDIA_MAX_AGE_MS } from '@/lib/stream-control-media';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -103,11 +104,32 @@ export async function GET(req: NextRequest) {
   if (archivesErr) console.error('cleanup: orphan archives failed:', archivesErr);
   if (suspiciousLog.error) console.error('cleanup: suspicious log failed:', suspiciousLog.error);
   if (chatterFlags.error) console.error('cleanup: chatter flags failed:', chatterFlags.error);
+  // Media uploads that were started but never confirmed.
+  let pendingMediaDeleted = 0;
+  let pendingMediaErr: string | null = null;
+  const { data: stale, error: staleErr } = await sb
+    .from('stream_control_media')
+    .select('id, storage_path')
+    .eq('status', 'pending')
+    .lt('created_at', new Date(now - PENDING_MEDIA_MAX_AGE_MS).toISOString())
+    .limit(500);
+  if (staleErr) pendingMediaErr = staleErr.message;
+  else if (stale && stale.length > 0) {
+    const { error: rmErr } = await sb.storage.from(MEDIA_BUCKET).remove(stale.map((m) => m.storage_path));
+    if (rmErr) pendingMediaErr = rmErr.message;
+    else {
+      const { error: delErr } = await sb.from('stream_control_media').delete().in('id', stale.map((m) => m.id));
+      if (delErr) pendingMediaErr = delErr.message;
+      else pendingMediaDeleted = stale.length;
+    }
+  }
+
+  if (pendingMediaErr) console.error('cleanup: pending stream control media failed:', pendingMediaErr);
   if (controlErr) console.error('cleanup: stream control commands failed:', controlErr.message);
   if (firingsErr) console.error('cleanup: stream control rule firings failed:', firingsErr.message);
 
   return NextResponse.json({
-    ok: !eventsErr && !rejectedErr && !modStatusErr && !archivesErr && !suspiciousLog.error && !chatterFlags.error && !controlErr && !firingsErr,
+    ok: !eventsErr && !rejectedErr && !modStatusErr && !archivesErr && !suspiciousLog.error && !chatterFlags.error && !controlErr && !firingsErr && !pendingMediaErr,
     processedEventsDeleted: eventsDeleted ?? 0,
     rejectedSubmissionsDeleted: rejectedDeleted ?? 0,
     modStatusesReset: modStatusesReset ?? 0,
@@ -117,5 +139,6 @@ export async function GET(req: NextRequest) {
     suspiciousSharesDeleted: suspiciousLog.sharesDeleted,
     chatterFlagsDeleted: chatterFlags.flagsDeleted,
     streamControlCommandsDeleted: controlDeleted ?? 0,
+    pendingStreamControlMediaDeleted: pendingMediaDeleted,
   });
 }

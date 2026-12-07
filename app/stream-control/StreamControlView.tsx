@@ -8,13 +8,15 @@ import { Button } from '@/components/ui/button';
 import { queryKeys } from '@/lib/query-keys';
 import {
   describeCommand,
-  type ControlCommand,
+  isMediaSourceName,
+  type PanelCommand,
   type ControlItem,
   type ControlRecord,
   type ControlView,
 } from '@/lib/stream-control-shared';
 import { useRealtimeChannel } from '@/lib/use-realtime-channel';
 import { HypeRules } from './HypeRules';
+import { MediaLibrary } from './MediaLibrary';
 
 // Backstop for a dropped realtime subscription; pings are the normal path.
 const POLL_MS = 15_000;
@@ -27,6 +29,7 @@ const ERRORS: Record<string, string> = {
   'not-live-scene': 'The scene changed before that went through. Check the sources again.',
   'unknown-scene': 'That scene no longer exists.',
   'unknown-source': 'That source is no longer in the scene.',
+  'unknown-media': 'That upload no longer exists.',
   'rate-limited': 'Slow down a little. Try again in a few seconds.',
   forbidden: "You don't have permission for that.",
 };
@@ -37,7 +40,7 @@ async function fetchView(): Promise<ControlView> {
   return r.json();
 }
 
-async function sendCommand(command: ControlCommand): Promise<void> {
+async function sendCommand(command: PanelCommand): Promise<void> {
   const r = await fetch('/api/stream-control/commands', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -107,6 +110,7 @@ export function StreamControlView({
   useRealtimeChannel(`stream-control:${streamId}`, () => {
     queryClient.invalidateQueries({ queryKey: key });
     queryClient.invalidateQueries({ queryKey: queryKeys.streamControlRules() });
+    queryClient.invalidateQueries({ queryKey: queryKeys.streamControlMedia() });
   });
 
   const [actionError, setActionError] = useState<string | null>(null);
@@ -132,7 +136,7 @@ export function StreamControlView({
   const pending = (data?.recent ?? []).filter(inFlight);
   const switchPending = pending.some((r) => r.kind === 'switch_scene');
   const itemPending = (itemId: string) =>
-    pending.some((r) => r.kind === 'set_visibility' && r.args.itemId === itemId);
+    pending.some((r) => (r.kind === 'set_visibility' || r.kind === 'remove_media') && r.args.itemId === itemId);
 
   const pressScene = (sceneId: string) => {
     if (armed !== sceneId) {
@@ -268,12 +272,39 @@ export function StreamControlView({
                             {item.visible ? 'Hide' : 'Show'}
                           </Button>
                         )}
+                        {isMediaSourceName(item.name) && (
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            disabled={!usable || itemPending(item.id)}
+                            onClick={() => {
+                              if (confirm(`Remove ${item.name} from this scene?`)) {
+                                mutation.mutate({ kind: 'remove_media', args: { sceneId: live.id, itemId: item.id } });
+                              }
+                            }}
+                            aria-label={`Remove ${item.name}`}
+                          >
+                            Remove
+                          </Button>
+                        )}
                       </>
                     )}
                   </li>
                 ))}
               </ul>
             )}
+          </section>
+        )}
+
+        {data && (
+          <section>
+            <h2 className="font-mono text-xs uppercase tracking-widest text-ink/60 mb-3">Media</h2>
+            <MediaLibrary
+              snapshot={snapshot}
+              usable={usable}
+              busy={mutation.isPending}
+              onCommand={(command) => mutation.mutate(command)}
+            />
           </section>
         )}
 

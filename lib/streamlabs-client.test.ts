@@ -166,6 +166,53 @@ describe('StreamlabsClient', () => {
     for (const m of methods) expect(allowed).toContain(m);
   });
 
+  describe('media sources', () => {
+    const prefix = 'https://broadside.test/sc/';
+    const withMedia = (url: string) => {
+      const scene: RawScene = {
+        ...live,
+        nodes: [
+          ...(live.nodes ?? []),
+          { id: 'media', name: 'Broadside · Fog', sceneNodeType: 'item', visible: true, sourceId: 'src-media' },
+        ],
+      };
+      return {
+        ...baseHandlers(),
+        'ScenesService.getScene': ([id]: unknown[]) => (id === live.id ? scene : null),
+        'Source["src-media"].getSettings': () => ({ url }),
+        'Source["src-cam"].getSettings': () => ({}),
+        'Scene["scene-live"].createAndAddSource': () => ({ id: 'new', sourceId: 'src-new', resourceId: 'SceneItem["scene-live","new","src-new"]' }),
+      };
+    };
+
+    it('adds a browser source with its audio sent through Streamlabs, then fits it to the canvas', async () => {
+      const { client, fake } = await connected(withMedia(`${prefix}x`));
+      await client.addMediaSource('scene-live', 'Broadside · Fog (ab12)', `${prefix}m?k=key`);
+      const create = fake.sent.find((m) => m.method === 'createAndAddSource')!;
+      expect(create.params.resource).toBe('Scene["scene-live"]');
+      expect(create.params.args).toEqual([
+        'Broadside · Fog (ab12)',
+        'browser_source',
+        { url: `${prefix}m?k=key`, width: 1920, height: 1080, reroute_audio: true, shutdown: true, restart_when_active: true },
+      ]);
+      expect(fake.sent.at(-1)).toMatchObject({ method: 'stretchToScreen', params: { resource: 'SceneItem["scene-live","new","src-new"]' } });
+    });
+
+    it('removes a source pointing at the media page', async () => {
+      const { client, fake } = await connected(withMedia(`${prefix}abc?k=1`));
+      await client.removeMediaSource('scene-live', 'media', prefix);
+      expect(fake.sent.at(-1)).toMatchObject({ method: 'remove', params: { resource: 'SceneItem["scene-live","media","src-media"]' } });
+    });
+
+    it('refuses to remove anything else, whatever it is called', async () => {
+      const { client, fake } = await connected(withMedia('https://elsewhere.test/sc/abc'));
+      await expect(client.removeMediaSource('scene-live', 'media', prefix)).rejects.toThrow(/Only added media/);
+      await expect(client.removeMediaSource('scene-live', 'cam', prefix)).rejects.toThrow(/Only added media/);
+      await expect(client.removeMediaSource('scene-live', 'folder', prefix)).rejects.toThrow(/Only added media/);
+      expect(fake.sent.map((m) => m.method)).not.toContain('remove');
+    });
+  });
+
   it('passes change events on, and reports an unexpected drop', async () => {
     const { fake, onChange, onClose } = await connected();
     fake.emit();

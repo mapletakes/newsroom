@@ -31,6 +31,8 @@ function setup(opts: { connectError?: Error; commands?: unknown[][] } = {}) {
     readSnapshot: vi.fn(async () => snapshot),
     switchScene: vi.fn(async () => {}),
     setVisibility: vi.fn(async () => {}),
+    addMediaSource: vi.fn(async () => {}),
+    removeMediaSource: vi.fn(async () => {}),
   };
   const cb: RelayCallbacks = { onPhase: vi.fn(), onSnapshot: vi.fn(), onSync: vi.fn(), onLog: vi.fn() };
   const relay = createRelay(cb, {
@@ -40,6 +42,7 @@ function setup(opts: { connectError?: Error; commands?: unknown[][] } = {}) {
       return client;
     },
     now: () => 0,
+    origin: 'https://broadside.test',
   });
   const paths = () => posted.map((p) => p.path);
   return { relay, client, cb, posted, paths, drop: () => hooks?.onClose(), change: () => hooks?.onChange() };
@@ -170,5 +173,51 @@ describe('relay', () => {
     const t = setup();
     await t.relay.heartbeat();
     expect(t.posted.at(-1)).toEqual({ path: 'state', body: { connected: false } });
+  });
+
+  describe('media', () => {
+    const mediaId = '33333333-3333-4333-8333-333333333333';
+    const add = (args: Record<string, unknown>) => ({ id: 'c9ab-1', kind: 'add_media', args, actor_login: 'modA' });
+    const goodArgs = {
+      sceneId: 'brb',
+      mediaId,
+      position: 'lower-third',
+      loop: true,
+      key: 'k'.repeat(32),
+      name: 'Broadside · Fog',
+    };
+
+    it('adds a browser source pointing at its own media page, never anywhere else', async () => {
+      const t = setup({ commands: [[add({ ...goodArgs, url: 'https://evil.test/' })]] });
+      t.relay.start('tok');
+      await flush();
+      expect(t.client.addMediaSource).toHaveBeenCalledWith(
+        'brb',
+        'Broadside · Fog (c9ab)',
+        `https://broadside.test/sc/${mediaId}?k=${'k'.repeat(32)}&p=lower-third&loop=1`,
+      );
+    });
+
+    it.each([
+      ['a media id that is not a uuid', { mediaId: '../../evil' }],
+      ['a key with URL characters', { key: 'a'.repeat(31) + '&p=x' }],
+      ['an unknown position', { position: 'everywhere' }],
+      ['a name without the Broadside prefix', { name: 'Camera' }],
+    ])('refuses %s', async (_, bad) => {
+      const t = setup({ commands: [[add({ ...goodArgs, ...bad })]] });
+      t.relay.start('tok');
+      await flush();
+      expect(t.client.addMediaSource).not.toHaveBeenCalled();
+      expect(t.posted.find((p) => p.path === 'result')?.body).toEqual({ id: 'c9ab-1', ok: false, error: 'Unsupported command.' });
+    });
+
+    it('removes only through the media-page check', async () => {
+      const t = setup({
+        commands: [[{ id: 'c3', kind: 'remove_media', args: { sceneId: 'live', itemId: 'cam' }, actor_login: 'modA' }]],
+      });
+      t.relay.start('tok');
+      await flush();
+      expect(t.client.removeMediaSource).toHaveBeenCalledWith('live', 'cam', 'https://broadside.test/sc/');
+    });
   });
 });

@@ -92,6 +92,10 @@ export default function PrivacyPage() {
             it, and which hype trains it has played for. To run them, Twitch tells us when the
             channel&apos;s hype train starts, levels up and ends, including the train&apos;s level and
             totals; we act on the level and don&apos;t keep the rest.
+            Images and videos uploaded for stream control are stored privately with Supabase, along
+            with their name and who uploaded them, until someone with stream control deletes them.
+            They&apos;re shown on stream through a private link that only the streamer&apos;s
+            Streamlabs knows.
           </li>
           <li>
             <strong>Raids, only on channels where it&apos;s turned on:</strong> when a channel raids
@@ -140,7 +144,7 @@ export default function PrivacyPage() {
           <li><strong>Google (YouTube Data API)</strong> — video metadata.</li>
           <li><strong>Brave Search</strong> — related-coverage lookups.</li>
           <li><strong>Internet Archive</strong> — Wayback Machine snapshots.</li>
-          <li><strong>Supabase</strong> — database hosting.</li>
+          <li><strong>Supabase</strong> — database hosting, and storage for stream control uploads.</li>
           <li><strong>Vercel</strong> — application hosting.</li>
         </ul>
 

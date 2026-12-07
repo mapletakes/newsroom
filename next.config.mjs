@@ -62,6 +62,35 @@ const sharedLogHeaders = [
   { key: 'Cache-Control', value: 'no-store' },
 ];
 
+// Stream control media pages (/sc/<id>, app/sc/[id]/route.ts) are loaded by a
+// Streamlabs browser source to show one upload. They load nothing but that
+// file from Supabase Storage, run only their own inline end-of-video handler,
+// and share nothing with where they're linked from.
+const supabaseOrigin = (() => {
+  try {
+    return new URL(process.env.NEXT_PUBLIC_SUPABASE_URL || '').origin;
+  } catch {
+    return '';
+  }
+})();
+const mediaPageHeaders = [
+  {
+    key: 'Content-Security-Policy',
+    value: [
+      "default-src 'none'",
+      `img-src ${supabaseOrigin}`,
+      `media-src ${supabaseOrigin}`,
+      "style-src 'unsafe-inline'",
+      "script-src-attr 'unsafe-inline'",
+      "base-uri 'none'",
+      "form-action 'none'",
+      "frame-ancestors 'none'",
+    ].join('; '),
+  },
+  { key: 'Referrer-Policy', value: 'no-referrer' },
+  { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+];
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   // No remotePatterns: thumbnails come from arbitrary submitted/publisher
@@ -75,6 +104,7 @@ const nextConfig = {
       { source: '/:path*', headers: securityHeaders },
       { source: '/a/:id', headers: snapshotHeaders },
       { source: '/sl/:token', headers: sharedLogHeaders },
+      { source: '/sc/:id', headers: mediaPageHeaders },
     ];
   },
 };

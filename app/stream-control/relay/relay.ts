@@ -2,7 +2,12 @@
 // things (connect → report scenes → run commands → report results, retry on a
 // drop) can be tested without a browser.
 
-import type { ControlSnapshot } from '@/lib/stream-control-shared';
+import {
+  MEDIA_PAGE_PATH,
+  mediaPageUrl,
+  parseStoredAddMediaArgs,
+  type ControlSnapshot,
+} from '@/lib/stream-control-shared';
 import { StreamlabsClient, StreamlabsError } from '@/lib/streamlabs-client';
 
 export type RelayPhase = 'idle' | 'connecting' | 'connected' | 'retrying' | 'error';
@@ -25,15 +30,18 @@ type Deps = {
   fetch: typeof fetch;
   createClient: (opts: { onChange: () => void; onClose: () => void }) => Pick<
     StreamlabsClient,
-    'connect' | 'close' | 'readSnapshot' | 'switchScene' | 'setVisibility'
+    'connect' | 'close' | 'readSnapshot' | 'switchScene' | 'setVisibility' | 'addMediaSource' | 'removeMediaSource'
   >;
   now: () => number;
+  /** Where Broadside is served from: media sources point here. */
+  origin: string;
 };
 
 const defaultDeps = (): Deps => ({
   fetch: (...args) => fetch(...args),
   createClient: (opts) => new StreamlabsClient(opts),
   now: () => Date.now(),
+  origin: typeof window === 'undefined' ? '' : window.location.origin,
 });
 
 export function createRelay(cb: RelayCallbacks, deps: Deps = defaultDeps()) {
@@ -90,7 +98,7 @@ export function createRelay(cb: RelayCallbacks, deps: Deps = defaultDeps()) {
   const itemName = (sceneId: unknown, itemId: unknown) =>
     latest?.scenes.find((s) => s.id === sceneId)?.items.find((i) => i.id === itemId)?.name || 'a source';
 
-  // The two verbs. Anything else that ever reaches here is refused, not run.
+  // The four verbs. Anything else that ever reaches here is refused, not run.
   async function run(cmd: ClaimedCommand): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
     if (!client) return { ok: false, error: 'Relay lost Streamlabs.' };
     const a = cmd.args;
@@ -110,6 +118,20 @@ export function createRelay(cb: RelayCallbacks, deps: Deps = defaultDeps()) {
           ok: true,
           text: `${cmd.actor_login} ${a.visible ? 'showed' : 'hid'} ${itemName(a.sceneId, a.itemId)}`,
         };
+      }
+      if (cmd.kind === 'add_media') {
+        const args = parseStoredAddMediaArgs(a);
+        if (!args || !deps.origin) return { ok: false, error: 'Unsupported command.' };
+        // Built here, from this page's own origin: whatever the command says,
+        // the source can only ever show Broadside's media page.
+        const suffix = cmd.id.replace(/[^0-9a-f]/gi, '').slice(0, 4);
+        await client.addMediaSource(args.sceneId, `${args.name} (${suffix})`, mediaPageUrl(deps.origin, args));
+        return { ok: true, text: `${cmd.actor_login} added ${args.name.slice(0, 80)} to ${sceneName(args.sceneId)}` };
+      }
+      if (cmd.kind === 'remove_media' && typeof a.sceneId === 'string' && typeof a.itemId === 'string' && deps.origin) {
+        const name = itemName(a.sceneId, a.itemId);
+        await client.removeMediaSource(a.sceneId, a.itemId, `${deps.origin}${MEDIA_PAGE_PATH}`);
+        return { ok: true, text: `${cmd.actor_login} removed ${name}` };
       }
       return { ok: false, error: 'Unsupported command.' };
     } catch (err) {

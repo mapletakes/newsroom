@@ -82,7 +82,132 @@ export type ControlCommand =
   | { kind: 'switch_scene'; args: { sceneId: string } }
   | { kind: 'set_visibility'; args: { sceneId: string; itemId: string; visible: boolean } };
 
-export type ControlCommandKind = ControlCommand['kind'];
+/** The two scene actions. Hype train rules can only use these. */
+export type SceneCommandKind = ControlCommand['kind'];
+
+// ---------------------------------------------------------------------------
+// Media: uploads shown on stream as a browser source the relay adds.
+
+export const MEDIA_POSITIONS = ['full', 'center', 'lower-third', 'top-left', 'top-right', 'bottom-left', 'bottom-right'] as const;
+export type MediaPosition = (typeof MEDIA_POSITIONS)[number];
+
+export const MEDIA_POSITION_LABEL: Record<MediaPosition, string> = {
+  full: 'Full screen',
+  center: 'Centre',
+  'lower-third': 'Lower third',
+  'top-left': 'Top left',
+  'top-right': 'Top right',
+  'bottom-left': 'Bottom left',
+  'bottom-right': 'Bottom right',
+};
+
+export const MAX_MEDIA_BYTES = 50 * 1024 * 1024;
+export const MAX_MEDIA_PER_STREAM = 100;
+export const MAX_MEDIA_NAME_LENGTH = 100;
+
+export const MEDIA_TYPES: Record<string, { kind: 'image' | 'video'; ext: string }> = {
+  'image/png': { kind: 'image', ext: 'png' },
+  'image/jpeg': { kind: 'image', ext: 'jpg' },
+  'image/gif': { kind: 'image', ext: 'gif' },
+  'image/webp': { kind: 'image', ext: 'webp' },
+  'video/mp4': { kind: 'video', ext: 'mp4' },
+  'video/webm': { kind: 'video', ext: 'webm' },
+};
+
+/** Every source the relay adds is named with this, which is how the panel
+ *  knows which sources can be removed. The relay doesn't trust the name: it
+ *  checks the source's URL before removing anything. */
+export const MEDIA_SOURCE_PREFIX = 'Broadside · ';
+export const isMediaSourceName = (name: string) => name.startsWith(MEDIA_SOURCE_PREFIX);
+
+/** The page a media source loads. The relay builds this itself, from its own
+ *  origin, so a command can't point a source anywhere else. */
+export const MEDIA_PAGE_PATH = '/sc/';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID_RE.test(v);
+const KEY_RE = /^[A-Za-z0-9_-]{32,64}$/;
+
+export type MediaCommand =
+  | { kind: 'add_media'; args: { sceneId: string; mediaId: string; position: MediaPosition; loop: boolean } }
+  | { kind: 'remove_media'; args: { sceneId: string; itemId: string } };
+
+/** Anything a person can ask for from the panel. */
+export type PanelCommand = ControlCommand | MediaCommand;
+export type ControlCommandKind = PanelCommand['kind'];
+
+/** What an add_media command carries once the server has filled it in: the
+ *  media's key and the source name. The relay checks every part of this
+ *  before it builds the URL. */
+export type StoredAddMediaArgs = {
+  sceneId: string;
+  mediaId: string;
+  position: MediaPosition;
+  loop: boolean;
+  key: string;
+  name: string;
+};
+
+export function parseStoredAddMediaArgs(raw: unknown): StoredAddMediaArgs | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const a = raw as Record<string, unknown>;
+  if (!isId(a.sceneId) || !isUuid(a.mediaId) || typeof a.loop !== 'boolean') return null;
+  if (!(MEDIA_POSITIONS as readonly unknown[]).includes(a.position)) return null;
+  if (typeof a.key !== 'string' || !KEY_RE.test(a.key)) return null;
+  if (typeof a.name !== 'string' || !isMediaSourceName(a.name) || a.name.length > MAX_NAME_LENGTH) return null;
+  return {
+    sceneId: a.sceneId,
+    mediaId: a.mediaId,
+    position: a.position as MediaPosition,
+    loop: a.loop,
+    key: a.key,
+    name: a.name,
+  };
+}
+
+/** The URL a media source loads, on `origin`. */
+export function mediaPageUrl(origin: string, args: Pick<StoredAddMediaArgs, 'mediaId' | 'key' | 'position' | 'loop'>): string {
+  const u = new URL(`${MEDIA_PAGE_PATH}${args.mediaId}`, origin);
+  u.searchParams.set('k', args.key);
+  u.searchParams.set('p', args.position);
+  if (args.loop) u.searchParams.set('loop', '1');
+  return u.toString();
+}
+
+/** Validates any panel request: the two scene actions, or the two media ones. */
+export function parsePanelCommand(raw: unknown): PanelCommand | null {
+  const scene = parseCommand(raw);
+  if (scene) return scene;
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const args = r.args && typeof r.args === 'object' ? (r.args as Record<string, unknown>) : null;
+  if (!args) return null;
+  if (r.kind === 'add_media') {
+    if (!isId(args.sceneId) || !isUuid(args.mediaId)) return null;
+    if (!(MEDIA_POSITIONS as readonly unknown[]).includes(args.position)) return null;
+    const loop = args.loop === undefined ? false : args.loop;
+    if (typeof loop !== 'boolean') return null;
+    return {
+      kind: 'add_media',
+      args: { sceneId: args.sceneId, mediaId: args.mediaId, position: args.position as MediaPosition, loop },
+    };
+  }
+  if (r.kind === 'remove_media') {
+    if (!isId(args.sceneId) || !isId(args.itemId)) return null;
+    return { kind: 'remove_media', args: { sceneId: args.sceneId, itemId: args.itemId } };
+  }
+  return null;
+}
+
+/** A media upload as the panel lists it. */
+export type ControlMedia = {
+  id: string;
+  name: string;
+  kind: 'image' | 'video';
+  bytes: number | null;
+  uploadedBy: string;
+  createdAt: string;
+};
 
 /** Validates a command request. Anything but these two exact shapes is
  *  rejected — the relay only knows these two verbs, but refusing here too
@@ -186,6 +311,8 @@ export function describeCommand(
 ): string {
   const scene = snapshot?.scenes.find((s) => s.id === rec.args.sceneId);
   if (rec.kind === 'switch_scene') return `switch to ${scene?.name || rec.targetName || 'a scene'}`;
+  if (rec.kind === 'add_media') return `add ${rec.targetName || 'media'} to ${scene?.name || 'a scene'}`;
+  if (rec.kind === 'remove_media') return `remove ${rec.targetName || 'media'}`;
   const item = scene?.items.find((i) => i.id === rec.args.itemId);
   return `${rec.args.visible ? 'show' : 'hide'} ${item?.name || rec.targetName || 'a source'}`;
 }

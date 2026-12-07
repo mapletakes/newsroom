@@ -71,6 +71,9 @@ export function hasAnyControl(access: Pick<StreamControlAccess, 'enabled' | 'can
 
 /** Whether `access` covers this kind of command. */
 export function accessAllows(access: StreamControlAccess, kind: ControlCommandKind): boolean {
-  return kind === 'switch_scene' ? access.canSwitchScenes : access.canToggleSources;
+  if (kind === 'switch_scene') return access.canSwitchScenes;
+  if (kind === 'set_visibility') return access.canToggleSources;
+  // Media is for anyone with stream control at all.
+  return hasAnyControl(access);
 }
 

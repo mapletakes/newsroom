@@ -3,8 +3,10 @@
 //
 // The token this connects with can do anything to the stream, going live and
 // deleting scenes included. This class is the line that keeps mods away from
-// all of that: it reads scenes, and its only two write methods are
-// switchScene and setVisibility. Nothing else here sends a Streamlabs method
+// all of that: it reads scenes, and its only write methods are switchScene,
+// setVisibility, addMediaSource (a browser source on Broadside's own media
+// page) and removeMediaSource (only sources pointing at that page). Nothing
+// else here sends a Streamlabs method
 // name chosen by anyone but this file — keep it that way. A generic "call any
 // method" escape hatch would turn a mod's panel into full control of the
 // streamer's broadcast.
@@ -24,7 +26,11 @@ export type RawNode = {
   sourceId?: string;
   resourceId?: string;
 };
-export type RawScene = { id: string; name?: string; nodes?: RawNode[] };
+export type RawScene = { id: string; name?: string; nodes?: RawNode[]; resourceId?: string };
+
+/** The canvas-sized browser source a media page is drawn in. stretchToScreen
+ *  then fits it to whatever the streamer's canvas really is. */
+export const MEDIA_SOURCE_SIZE = { width: 1920, height: 1080 };
 
 /** Turns Streamlabs' scene models into the snapshot broadside stores. */
 export function toSnapshot(scenes: RawScene[], activeSceneId: string | null): ControlSnapshot {
@@ -170,6 +176,51 @@ export class StreamlabsClient {
     if (!node) throw new StreamlabsError('That source is no longer in the scene.');
     if (node.sceneNodeType === 'folder') throw new StreamlabsError('Folders cannot be shown or hidden.');
     await this.call(itemResource(sceneId, node), 'setVisibility', [visible]);
+  }
+
+  /** Write action 3 of 4. Adds a browser source showing `url`, which the relay
+   *  built from its own origin and the media page path. Its audio goes through
+   *  Streamlabs ("control audio via OBS"), so chat hears a video; it shuts
+   *  down while hidden, so a hidden video makes no sound, and restarts each
+   *  time it's shown. */
+  async addMediaSource(sceneId: string, name: string, url: string): Promise<void> {
+    const scene = (await this.call('ScenesService', 'getScene', [sceneId])) as RawScene | null;
+    if (!scene) throw new StreamlabsError('That scene no longer exists.');
+    const item = (await this.call(scene.resourceId || `Scene${JSON.stringify([sceneId])}`, 'createAndAddSource', [
+      name,
+      'browser_source',
+      {
+        url,
+        width: MEDIA_SOURCE_SIZE.width,
+        height: MEDIA_SOURCE_SIZE.height,
+        reroute_audio: true,
+        shutdown: true,
+        restart_when_active: true,
+      },
+    ])) as RawNode | null;
+    // Best effort: if this Streamlabs can't stretch, the source still works at
+    // 1920×1080 from the top-left corner.
+    const resource = item?.resourceId || (item?.id ? itemResource(sceneId, item) : null);
+    if (resource) await this.call(resource, 'stretchToScreen').catch(() => null);
+  }
+
+  /** Write action 4 of 4. Removes a source from a scene, but only a browser
+   *  source whose URL starts with `allowedUrlPrefix` (the media page): the
+   *  name is never trusted, so nothing a person built in Streamlabs can be
+   *  removed through this. */
+  async removeMediaSource(sceneId: string, itemId: string, allowedUrlPrefix: string): Promise<void> {
+    const scene = (await this.call('ScenesService', 'getScene', [sceneId])) as RawScene | null;
+    if (!scene) throw new StreamlabsError('That scene no longer exists.');
+    const node = (scene.nodes ?? []).find((n) => n.id === itemId);
+    if (!node) throw new StreamlabsError('That source is no longer in the scene.');
+    if (node.sceneNodeType === 'folder' || !node.sourceId) throw new StreamlabsError('Only added media can be removed.');
+    const settings = (await this.call(`Source${JSON.stringify([node.sourceId])}`, 'getSettings')) as
+      | { url?: unknown }
+      | null;
+    if (typeof settings?.url !== 'string' || !settings.url.startsWith(allowedUrlPrefix)) {
+      throw new StreamlabsError('Only added media can be removed.');
+    }
+    await this.call(itemResource(sceneId, node), 'remove');
   }
 
   private call(resource: string, method: string, args: unknown[] = []): Promise<unknown> {

@@ -63,8 +63,10 @@ export function StreamControlSettings({ initial }: { initial: ControlModerator[]
     <div className="space-y-6">
       <div className="text-sm text-ink/70 leading-relaxed max-w-prose space-y-2">
         <p>
-          Let mods switch your Streamlabs scenes and show or hide sources in the live scene. They can&apos;t
-          delete, rename or add anything, and they can&apos;t go live or end your stream.
+          Let mods switch your Streamlabs scenes and show or hide sources in the live scene. Anyone with
+          stream control can also upload images and videos (up to 50 MB) and add them to a scene; they can
+          remove only what was added that way. Nobody can delete or rename your own scenes and sources, go
+          live or end your stream.
         </p>
         <p>
           It works through the{' '}
