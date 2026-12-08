@@ -4,15 +4,15 @@
 // The token this connects with can do anything to the stream, going live and
 // deleting scenes included. This class is the line that keeps mods away from
 // all of that: it reads scenes, and its only write methods are switchScene,
-// setVisibility, addMediaSource (a browser source or media source showing a
-// Broadside media URL) and removeMediaSource (only sources showing one).
+// setVisibility, addMediaSource (an image or media source playing a file from
+// the relay's media folder) and removeMediaSource (only sources playing one).
 // addMediaSource is also the one place that calls something undocumented: the
 // editor's own "new source" command (see there). Nothing here sends a
 // Streamlabs method name chosen by anyone but this file — keep it that way. A generic "call any
 // method" escape hatch would turn a mod's panel into full control of the
 // streamer's broadcast.
 
-import type { ControlItem, ControlSnapshot } from './stream-control-shared';
+import { isMediaFileName, type ControlItem, type ControlSnapshot } from './stream-control-shared';
 
 export const STREAMLABS_URL = 'ws://127.0.0.1:59650/api/websocket';
 const CALL_TIMEOUT_MS = 5000;
@@ -27,14 +27,25 @@ export type RawNode = {
   sourceId?: string;
   resourceId?: string;
 };
+export type MediaPlacement = { position: { x: number; y: number }; scale: { x: number; y: number } };
 export type RawScene = { id: string; name?: string; nodes?: RawNode[]; resourceId?: string };
 
-/** The browser source a media page is drawn in: a 1920×1080 canvas, left at
- *  Streamlabs' default placement (top-left, scale 1). Resizing it straight
- *  after creating it (stretchToScreen) left it drawing nothing in practice,
- *  most likely because Streamlabs doesn't know a new browser source's size
- *  yet at that point. */
-export const MEDIA_SOURCE_SIZE = { width: 1920, height: 1080 };
+/** A Windows path, compared the way Windows does: either slash, any case, no
+ *  trailing separator. */
+const normalizePath = (p: string) => p.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+
+/** Whether `file` sits directly in `folder` and is named like an upload the
+ *  relay saved. */
+export function isInMediaFolder(file: string, folder: string): boolean {
+  const f = normalizePath(file);
+  const dir = normalizePath(folder);
+  if (!dir || !f.startsWith(`${dir}\\`)) return false;
+  const name = f.slice(dir.length + 1);
+  return !name.includes('\\') && isMediaFileName(name);
+}
+
+/** A file's full path in the relay's media folder. */
+export const mediaFilePath = (folder: string, file: string) => `${folder.replace(/[\\/]+$/, '')}\\${file}`;
 
 /** OBS's monitoring type for "Monitor and Output" (0 is off, 1 monitor only). */
 const MONITOR_AND_OUTPUT = 2;
@@ -185,54 +196,43 @@ export class StreamlabsClient {
     await this.call(itemResource(sceneId, node), 'setVisibility', [visible]);
   }
 
-  /** Write action 3 of 4. Adds a source showing a Broadside media URL, which
-   *  the relay built from its own origin. Either way it's silent and stopped
-   *  while hidden, and starts over each time it's shown.
-   *   - An image: a browser source on the media page, which lays it out.
-   *   - A video: a native media source, since Streamlabs' browser can't
-   *     decode every video (an HEVC phone clip played sound but no picture).
-   *     Its sound goes to the mixer like any media source. Placed with an
-   *     explicit transform worked out by the relay.
+  /** Write action 3 of 4. Adds a source playing a file from the relay's media
+   *  folder: an image source for an image, a media source for a video (silent
+   *  and stopped while hidden, starting over each time it's shown, its sound
+   *  going to the stream). The relay builds the path itself, and it has to be
+   *  in that folder.
    *
    *  How it's created matters. A source made with the documented
    *  Scene.createAndAddSource played its sound but drew nothing, with or
-   *  without Dual Output, while a hand-made source with the same URL drew
-   *  fine. So this first uses the command Streamlabs' own Add Source window
-   *  runs (EditorCommandsService "CreateNewItemCommand"), which the remote API
+   *  without Dual Output, while a hand-made source drew fine. So this first
+   *  uses the command Streamlabs' own Add Source window runs
+   *  (EditorCommandsService "CreateNewItemCommand"), which the remote API
    *  reaches through an undocumented pass-through to its internal services.
    *  If a Streamlabs version doesn't have it, it falls back to the documented
    *  call.
    *
-   *  The new source starts hidden, and a video's sound is set to play both
-   *  on stream and through the streamer's monitoring. */
+   *  The new source starts hidden and is placed with an explicit transform,
+   *  and a video's sound is set to play both on stream and through the
+   *  streamer's monitoring. */
   async addMediaSource(
     sceneId: string,
     name: string,
-    media:
-      | { kind: 'image'; url: string }
-      | { kind: 'video'; url: string; loop: boolean; placement: { position: { x: number; y: number }; scale: { x: number; y: number } } },
+    folder: string,
+    media: { kind: 'image' | 'video'; file: string; loop: boolean; placement: MediaPlacement },
   ): Promise<void> {
+    const path = mediaFilePath(folder, media.file);
+    if (!isInMediaFolder(path, folder)) throw new StreamlabsError("That file isn't in the media folder.");
     const scene = (await this.call('ScenesService', 'getScene', [sceneId])) as RawScene | null;
     if (!scene) throw new StreamlabsError('That scene no longer exists.');
 
     const [type, settings] =
       media.kind === 'image'
-        ? [
-            'browser_source',
-            {
-              url: media.url,
-              width: MEDIA_SOURCE_SIZE.width,
-              height: MEDIA_SOURCE_SIZE.height,
-              reroute_audio: true,
-              shutdown: true,
-              restart_when_active: true,
-            },
-          ]
+        ? ['image_source', { file: path, unload: true }]
         : [
             'ffmpeg_source',
             {
-              is_local_file: false,
-              input: media.url,
+              is_local_file: true,
+              local_file: path,
               looping: media.loop,
               restart_on_activate: true,
               close_when_inactive: true,
@@ -265,10 +265,10 @@ export class StreamlabsClient {
     // shown with the item controls like anything else. Streamlabs has no way
     // to create one hidden, so it's hidden straight away.
     await this.call(resource, 'setVisibility', [false]).catch(() => null);
-    // Best effort: if the transform doesn't take, the video still plays, at
-    // its own size from the top-left corner.
-    if (media.kind !== 'video') return;
+    // Best effort: if the transform doesn't take, it still shows, at its own
+    // size from the top-left corner.
     await this.call(resource, 'setTransform', [media.placement]).catch(() => null);
+    if (media.kind !== 'video') return;
     // A new media source's audio monitoring is off: it goes to the stream but
     // the streamer can't hear it. Set it to "Monitor and Output" with the
     // command Streamlabs' Advanced Audio Properties window runs.
@@ -281,24 +281,30 @@ export class StreamlabsClient {
     }
   }
 
-  /** Write action 4 of 4. Removes a source from a scene, but only one whose
-   *  URL starts with `allowedUrlPrefix` (Broadside's media URLs): the
-   *  name is never trusted, so nothing a person built in Streamlabs can be
-   *  removed through this. */
-  async removeMediaSource(sceneId: string, itemId: string, allowedUrlPrefix: string): Promise<void> {
+  /** Write action 4 of 4. Removes a source from a scene, but only one playing
+   *  a file from the relay's media folder (or, from before media lived there,
+   *  one showing a URL under `legacyUrlPrefix`): the name is never trusted, so
+   *  nothing a person built in Streamlabs can be removed through this. */
+  async removeMediaSource(
+    sceneId: string,
+    itemId: string,
+    allowed: { folder: string | null; legacyUrlPrefix: string },
+  ): Promise<void> {
     const scene = (await this.call('ScenesService', 'getScene', [sceneId])) as RawScene | null;
     if (!scene) throw new StreamlabsError('That scene no longer exists.');
     const node = (scene.nodes ?? []).find((n) => n.id === itemId);
     if (!node) throw new StreamlabsError('That source is no longer in the scene.');
     if (node.sceneNodeType === 'folder' || !node.sourceId) throw new StreamlabsError('Only added media can be removed.');
-    const settings = (await this.call(`Source${JSON.stringify([node.sourceId])}`, 'getSettings')) as
-      | { url?: unknown; input?: unknown }
-      | null;
-    // A browser source keeps its address in `url`, a media source in `input`.
-    const shown = typeof settings?.url === 'string' ? settings.url : settings?.input;
-    if (typeof shown !== 'string' || !shown.startsWith(allowedUrlPrefix)) {
-      throw new StreamlabsError('Only added media can be removed.');
-    }
+    const settings = (await this.call(`Source${JSON.stringify([node.sourceId])}`, 'getSettings')) as Record<
+      string,
+      unknown
+    > | null;
+    const text = (k: string) => (typeof settings?.[k] === 'string' ? (settings[k] as string) : '');
+    // An image source keeps its file in `file`, a media source in
+    // `local_file`; the old web-based ones kept a URL in `url` or `input`.
+    const local = [text('file'), text('local_file')].some((f) => allowed.folder && isInMediaFolder(f, allowed.folder));
+    const legacy = [text('url'), text('input')].some((u) => u.startsWith(allowed.legacyUrlPrefix));
+    if (!local && !legacy) throw new StreamlabsError('Only added media can be removed.');
     await this.call(itemResource(sceneId, node), 'remove');
   }
 

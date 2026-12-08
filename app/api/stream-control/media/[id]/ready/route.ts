@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import { broadcastStreamControlChange } from '@/lib/realtime';
+import { broadcastStreamControlChange, broadcastStreamControlCommand } from '@/lib/realtime';
 import { MAX_MEDIA_BYTES, hasAnyControl, isUuid } from '@/lib/stream-control';
 import { reply, requireStreamControl } from '@/lib/stream-control-http';
 import { MEDIA_BUCKET, MEDIA_COLUMNS, toControlMedia } from '@/lib/stream-control-media';
@@ -50,5 +50,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
     .single();
   if (updErr || !row) return reply({ error: updErr?.message ?? 'update failed' }, 500);
   await broadcastStreamControlChange(session.streamId).catch(() => {});
+  // Wakes the relay, which saves the new upload into the media folder.
+  await broadcastStreamControlCommand(session.streamId).catch(() => {});
   return reply({ media: toControlMedia(row) });
 }

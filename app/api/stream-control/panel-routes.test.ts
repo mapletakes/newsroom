@@ -213,16 +213,18 @@ describe('POST commands', () => {
 describe('POST commands: media', () => {
   const mediaId = '44444444-4444-4444-8444-444444444444';
 
-  it('fills in the key and source name itself, ignoring any the person sent', async () => {
+  it("fills in the file's type and source name itself, ignoring any the person sent", async () => {
     state.access = switcher;
     state.results = {
       stream_control_state: [onlineState()],
-      stream_control_media: [{ data: { name: 'Fog', access_key: 'secret-key-from-db', kind: 'video', width: 1280, height: 720 } }],
+      stream_control_media: [
+        { data: { name: 'Fog', mime: 'video/quicktime', storage_path: 's/x.mov', kind: 'video', width: 1280, height: 720 } },
+      ],
       stream_control_commands: [{ data: { ...commandRow, kind: 'add_media' } }],
     };
     const res = await post({
       kind: 'add_media',
-      args: { sceneId: 'brb', mediaId, position: 'center', loop: false, key: 'mine', name: 'Camera', url: 'https://evil.test' },
+      args: { sceneId: 'brb', mediaId, position: 'center', loop: false, ext: 'exe', name: 'Camera', file: 'C:\evil.exe' },
     });
     expect(res.status).toBe(201);
     expect(inserted()[0]).toMatchObject({
@@ -232,7 +234,7 @@ describe('POST commands: media', () => {
         mediaId,
         position: 'center',
         loop: false,
-        key: 'secret-key-from-db',
+        ext: 'mov',
         name: 'Broadside · Fog',
         kind: 'video',
         width: 1280,
@@ -240,7 +242,7 @@ describe('POST commands: media', () => {
       },
       target_name: 'Fog',
     });
-    expect((inserted()[0] as { args: Record<string, unknown> }).args).not.toHaveProperty('url');
+    expect((inserted()[0] as { args: Record<string, unknown> }).args).not.toHaveProperty('file');
   });
 
   it('refuses media that isn’t this channel’s or isn’t uploaded yet', async () => {

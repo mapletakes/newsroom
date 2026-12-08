@@ -1,8 +1,8 @@
 'use client';
 
 // The channel's media on the control panel: upload an image or video, then
-// add it to a scene. The relay adds it to Streamlabs as a browser source with
-// its audio going through Streamlabs, so chat hears a video.
+// add it to a scene. The relay saves each upload into the streamer's media
+// folder and adds it to Streamlabs as a source playing that file.
 
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -179,10 +179,10 @@ export function MediaLibrary({
   return (
     <div className="space-y-4">
       <p className="text-sm text-ink/70 leading-relaxed max-w-prose">
-        Upload an image or video (up to 50 MB) and add it to a scene. It&apos;s added hidden, so show it from the
-        scene&apos;s sources when you want it on stream. Videos play with sound through the Streamlabs
-        mixer, start over each time they&apos;re shown, and are silent while hidden. Positions assume a 1920×1080
-        canvas.
+        Upload an image or video (up to 50 MB) and add it to a scene. The relay saves uploads to a folder on
+        the streamer&apos;s PC first. It&apos;s added hidden, so show it from the scene&apos;s sources when you want
+        it on stream. Videos play with sound through the Streamlabs mixer, start over each time they&apos;re
+        shown, and are silent while hidden. Positions assume a 1920×1080 canvas.
       </p>
 
       <fieldset className="border-2 border-ink/20 p-3 space-y-3">
@@ -238,7 +238,8 @@ export function MediaLibrary({
                 onCommand({ kind: 'add_media', args: { sceneId, mediaId: m.id, position, loop } })
               }
               onDelete={() => {
-                if (confirm(`Delete ${m.name}? Any source showing it will go blank.`)) remove.mutate(m.id);
+                if (confirm(`Delete ${m.name}? It's removed from the streamer's PC too, and any source playing it goes blank.`))
+                  remove.mutate(m.id);
               }}
               deleting={remove.isPending}
             />
@@ -277,6 +278,7 @@ function MediaRow({
         <span className="font-medium">{media.name}</span>
         <span className="font-mono text-[10px] uppercase tracking-widest text-ink/50">
           {media.kind} · {formatSize(media.bytes)} · by {media.uploadedBy}
+          {!media.onPc && ' · waiting for the relay'}
         </span>
         <Button size="xs" variant="ghost" className="ml-auto" disabled={deleting} onClick={onDelete}>
           Delete

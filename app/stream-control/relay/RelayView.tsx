@@ -7,11 +7,14 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { RELAY_HEARTBEAT_MS, type ControlSnapshot } from '@/lib/stream-control-shared';
 import { useRealtimeChannel } from '@/lib/use-realtime-channel';
+import { MediaFolderSetup } from './MediaFolderSetup';
 import { createRelay, type RelayLogEntry, type RelayPhase } from './relay';
 
 // How often the relay checks for queued commands when no realtime ping has
 // arrived. Pings are the normal path; this only covers a dropped subscription.
 const CLAIM_POLL_MS = 10_000;
+// Likewise for saving new uploads into the media folder.
+const MEDIA_POLL_MS = 60_000;
 const MAX_LOG = 30;
 
 const tokenKey = (streamId: string) => `broadside:stream-control:token:${streamId}`;
@@ -70,6 +73,7 @@ export function RelayView({ streamId }: { streamId: string }) {
     void relay.heartbeat();
     const beat = setInterval(() => void relay.heartbeat(), RELAY_HEARTBEAT_MS);
     const poll = setInterval(() => void relay.claim(), CLAIM_POLL_MS);
+    const mediaPoll = setInterval(() => void relay.syncMedia(), MEDIA_POLL_MS);
     // Closing the tab: say so at once rather than letting mods wait out the
     // offline window. sendBeacon carries the session cookie like fetch.
     const onUnload = () =>
@@ -81,11 +85,15 @@ export function RelayView({ streamId }: { streamId: string }) {
     return () => {
       clearInterval(beat);
       clearInterval(poll);
+      clearInterval(mediaPoll);
       window.removeEventListener('pagehide', onUnload);
     };
   }, [relay]);
 
-  useRealtimeChannel(`stream-control-relay:${streamId}`, () => void relay.claim());
+  useRealtimeChannel(`stream-control-relay:${streamId}`, () => {
+    void relay.claim();
+    void relay.syncMedia();
+  });
 
   const connect = () => {
     const t = token.trim();
@@ -127,9 +135,9 @@ export function RelayView({ streamId }: { streamId: string }) {
           <h1 className="font-display text-3xl font-bold mb-2">Stream control relay</h1>
           <p className="text-ink/70 leading-relaxed max-w-prose">
             Keep this tab open on the PC that runs Streamlabs while you stream. It passes your mods&apos;
-            scene switches, show/hide requests and uploaded media to Streamlabs. Media is added as a browser
-            source showing only Broadside&apos;s media page, and the only thing it can remove is media it
-            added. Nothing sent through it can delete or rename your own scenes and sources, go live or end
+            scene switches, show/hide requests and uploaded media to Streamlabs. Uploads are saved into the
+            media folder below and added as sources playing those files, and the only thing it can remove is
+            media it added. Nothing sent through it can delete or rename your own scenes and sources, go live or end
             your stream.
           </p>
         </section>
@@ -188,6 +196,8 @@ export function RelayView({ streamId }: { streamId: string }) {
             </Button>
           </div>
         </section>
+
+        <MediaFolderSetup streamId={streamId} onFolder={relay.setFolder} />
 
         <section>
           <h2 className="font-mono text-xs uppercase tracking-widest text-ink/60 mb-2">Recent activity</h2>

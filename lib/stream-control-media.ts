@@ -1,23 +1,23 @@
-// Stream control media: uploads kept in a private Storage bucket and shown on
-// stream through the /sc/<id> page. See
-// supabase/migrations/20261207150000_stream_control_media.sql.
+// Stream control media: uploads wait in a private Storage bucket until the
+// relay saves them into the streamer's media folder, then the Storage copy is
+// deleted. See supabase/migrations/20261207150000_stream_control_media.sql and
+// 20261207210000_stream_control_media_local.sql.
 
-import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { isUuid, type ControlMedia } from './stream-control-shared';
-import type { supabaseAdmin } from './supabase';
+import { randomBytes } from 'node:crypto';
+import { MEDIA_TYPES, mediaFileName, type ControlMedia } from './stream-control-shared';
 
 export const MEDIA_BUCKET = 'stream-control-media';
 
 /** How long an upload may sit unconfirmed before cleanup removes it. */
 export const PENDING_MEDIA_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-/** How long the signed file URL handed to a media page lasts. The page asks
- *  for a fresh one each time the browser source loads it, which with
- *  "restart when shown" is every time it's shown. */
-export const MEDIA_FILE_URL_TTL_S = 6 * 60 * 60;
+/** How long the relay's download link for an upload lasts. */
+export const MEDIA_DOWNLOAD_URL_TTL_S = 15 * 60;
 
-export const MEDIA_COLUMNS = 'id, name, kind, bytes, uploaded_by_login, created_at';
+export const MEDIA_COLUMNS = 'id, name, kind, bytes, uploaded_by_login, created_at, delivered_at';
 
+/** Not used any more (media used to be shown through a keyed web page), but
+ *  the column is still required. */
 export function newMediaKey(): string {
   return randomBytes(24).toString('base64url');
 }
@@ -29,6 +29,7 @@ export function toControlMedia(row: {
   bytes: number | null;
   uploaded_by_login: string;
   created_at: string;
+  delivered_at?: string | null;
 }): ControlMedia {
   return {
     id: row.id,
@@ -37,6 +38,7 @@ export function toControlMedia(row: {
     bytes: row.bytes,
     uploadedBy: row.uploaded_by_login,
     createdAt: row.created_at,
+    onPc: !!row.delivered_at,
   };
 }
 
@@ -47,37 +49,12 @@ export function cleanMediaName(raw: unknown, max: number): string | null {
   return name || null;
 }
 
-const sameKey = (a: string, b: string) => {
-  const x = Buffer.from(a);
-  const y = Buffer.from(b);
-  return x.length === y.length && timingSafeEqual(x, y);
-};
+/** An upload's file extension, from its type. */
+export function mediaExt(row: { mime: string; storage_path: string }): string {
+  return MEDIA_TYPES[row.mime]?.ext ?? row.storage_path.slice(row.storage_path.lastIndexOf('.') + 1);
+}
 
-/** A fresh signed Storage URL for media that may be shown: the key matches,
- *  the upload finished, and the channel still has stream control on. Null for
- *  anything else, without saying which. */
-export async function playableMediaUrl(
-  sb: ReturnType<typeof supabaseAdmin>,
-  id: string,
-  key: string,
-): Promise<{ url: string; kind: 'image' | 'video' } | null> {
-  if (!isUuid(id) || !key) return null;
-  const { data: media } = await sb
-    .from('stream_control_media')
-    .select('stream_id, kind, storage_path, access_key, status')
-    .eq('id', id)
-    .maybeSingle();
-  if (!media || media.status !== 'ready' || !sameKey(media.access_key, key)) return null;
-
-  // Turning the module off takes everything off stream.
-  const { data: stream } = await sb
-    .from('streams')
-    .select('stream_control_enabled')
-    .eq('id', media.stream_id)
-    .maybeSingle();
-  if (stream?.stream_control_enabled !== true) return null;
-
-  const { data: signed } = await sb.storage.from(MEDIA_BUCKET).createSignedUrl(media.storage_path, MEDIA_FILE_URL_TTL_S);
-  if (!signed?.signedUrl) return null;
-  return { url: signed.signedUrl, kind: media.kind === 'video' ? 'video' : 'image' };
+/** An upload's name in the streamer's media folder. */
+export function localMediaFileName(row: { id: string; mime: string; storage_path: string }): string {
+  return mediaFileName(row.id, mediaExt(row));
 }

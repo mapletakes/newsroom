@@ -14,6 +14,7 @@ import {
   toControlRecord,
 } from '@/lib/stream-control';
 import { reply, requireStreamControl } from '@/lib/stream-control-http';
+import { mediaExt } from '@/lib/stream-control-media';
 import { supabaseAdmin } from '@/lib/supabase';
 
 export const dynamic = 'force-dynamic';
@@ -75,18 +76,18 @@ export async function POST(req: NextRequest) {
     if (!snapshot?.scenes.some((s) => s.id === command.args.sceneId)) return reply({ error: 'unknown-scene' }, 404);
     const { data: media, error: mediaErr } = await sb
       .from('stream_control_media')
-      .select('name, access_key, kind, width, height')
+      .select('name, mime, storage_path, kind, width, height')
       .eq('id', command.args.mediaId)
       .eq('stream_id', session.streamId)
       .eq('status', 'ready')
       .maybeSingle();
     if (mediaErr) return reply({ error: mediaErr.message }, 500);
     if (!media) return reply({ error: 'unknown-media' }, 404);
-    // The relay gets the key and the source name from here, never from the
+    // The relay gets the file's type and the source name from here, never from the
     // person asking.
     args = {
       ...command.args,
-      key: media.access_key,
+      ext: mediaExt(media),
       name: `${MEDIA_SOURCE_PREFIX}${media.name}`.slice(0, 150),
       kind: media.kind === 'video' ? 'video' : 'image',
       width: media.width ?? null,

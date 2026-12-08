@@ -86,7 +86,8 @@ export type ControlCommand =
 export type SceneCommandKind = ControlCommand['kind'];
 
 // ---------------------------------------------------------------------------
-// Media: uploads shown on stream as a browser source the relay adds.
+// Media: uploads the relay saves into the streamer's media folder and adds to
+// scenes as local image and media sources.
 
 export const MEDIA_POSITIONS = ['full', 'center', 'lower-third', 'top-left', 'top-right', 'bottom-left', 'bottom-right'] as const;
 export type MediaPosition = (typeof MEDIA_POSITIONS)[number];
@@ -128,17 +129,23 @@ export function mediaMimeOf(file: { type: string; name: string }): string | null
 
 /** Every source the relay adds is named with this, which is how the panel
  *  knows which sources can be removed. The relay doesn't trust the name: it
- *  checks the source's URL before removing anything. */
+ *  checks the source's file is in its media folder before removing anything. */
 export const MEDIA_SOURCE_PREFIX = 'Broadside · ';
 export const isMediaSourceName = (name: string) => name.startsWith(MEDIA_SOURCE_PREFIX);
 
-/** The page a media source loads. The relay builds this itself, from its own
- *  origin, so a command can't point a source anywhere else. */
-export const MEDIA_PAGE_PATH = '/sc/';
-
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID_RE.test(v);
-const KEY_RE = /^[A-Za-z0-9_-]{32,64}$/;
+
+/** An upload's file name in the streamer's media folder: its id and type, so
+ *  nothing about it comes from what anyone typed. */
+export const mediaFileName = (id: string, ext: string) => `${id}.${ext}`;
+const MEDIA_EXTS = new Set(Object.values(MEDIA_TYPES).map((t) => t.ext));
+const MEDIA_FILE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.([a-z0-9]+)$/i;
+/** Whether a file name is one the relay could have saved. */
+export const isMediaFileName = (name: string) => {
+  const ext = MEDIA_FILE_RE.exec(name)?.[1];
+  return !!ext && MEDIA_EXTS.has(ext.toLowerCase());
+};
 
 export type MediaCommand =
   | { kind: 'add_media'; args: { sceneId: string; mediaId: string; position: MediaPosition; loop: boolean } }
@@ -149,17 +156,17 @@ export type PanelCommand = ControlCommand | MediaCommand;
 export type ControlCommandKind = PanelCommand['kind'];
 
 /** What an add_media command carries once the server has filled it in: the
- *  media's key and the source name. The relay checks every part of this
- *  before it builds the URL. */
+ *  file's type and the source name. The relay checks every part of this
+ *  before it builds the file's path. */
 export type StoredAddMediaArgs = {
   sceneId: string;
   mediaId: string;
   position: MediaPosition;
   loop: boolean;
-  key: string;
+  /** The file's extension; with mediaId, its name in the media folder. */
+  ext: string;
   name: string;
-  /** Images show through the media page in a browser source; videos play in
-   *  a native media source (Streamlabs' browser can't decode every video). */
+  /** Images go in an image source, videos in a media source. */
   kind: 'image' | 'video';
   /** Pixel size, when the uploader's browser could read it. */
   width: number | null;
@@ -173,9 +180,10 @@ export function parseStoredAddMediaArgs(raw: unknown): StoredAddMediaArgs | null
   const a = raw as Record<string, unknown>;
   if (!isId(a.sceneId) || !isUuid(a.mediaId) || typeof a.loop !== 'boolean') return null;
   if (!(MEDIA_POSITIONS as readonly unknown[]).includes(a.position)) return null;
-  if (typeof a.key !== 'string' || !KEY_RE.test(a.key)) return null;
+  if (typeof a.ext !== 'string' || !MEDIA_EXTS.has(a.ext)) return null;
   if (typeof a.name !== 'string' || !isMediaSourceName(a.name) || a.name.length > MAX_NAME_LENGTH) return null;
   if (a.kind !== 'image' && a.kind !== 'video') return null;
+  if (!Object.values(MEDIA_TYPES).some((t) => t.ext === a.ext && t.kind === a.kind)) return null;
   const width = a.width === null || a.width === undefined ? null : a.width;
   const height = a.height === null || a.height === undefined ? null : a.height;
   if ((width !== null && !isDimension(width)) || (height !== null && !isDimension(height))) return null;
@@ -187,33 +195,16 @@ export function parseStoredAddMediaArgs(raw: unknown): StoredAddMediaArgs | null
     mediaId: a.mediaId,
     position: a.position as MediaPosition,
     loop: a.loop,
-    key: a.key,
+    ext: a.ext,
     name: a.name,
   };
-}
-
-/** The URL a media source loads, on `origin`. */
-export function mediaPageUrl(origin: string, args: Pick<StoredAddMediaArgs, 'mediaId' | 'key' | 'position' | 'loop'>): string {
-  const u = new URL(`${MEDIA_PAGE_PATH}${args.mediaId}`, origin);
-  u.searchParams.set('k', args.key);
-  u.searchParams.set('p', args.position);
-  if (args.loop) u.searchParams.set('loop', '1');
-  return u.toString();
-}
-
-/** Where a video's media source is fetched from: a redirect to a fresh signed
- *  Storage URL, so the source keeps working after any one signed URL expires. */
-export function mediaFileUrl(origin: string, args: Pick<StoredAddMediaArgs, 'mediaId' | 'key'>): string {
-  const u = new URL(`${MEDIA_PAGE_PATH}${args.mediaId}/file`, origin);
-  u.searchParams.set('k', args.key);
-  return u.toString();
 }
 
 /** The canvas media is laid out on. */
 export const MEDIA_CANVAS = { width: 1920, height: 1080 };
 
-/** Each position's box on the canvas, as fractions. The media page's CSS uses
- *  the same boxes, so an image and a video at one position line up. */
+/** Each position's box on the canvas, as fractions, and which way media
+ *  smaller than its box hugs. */
 export const MEDIA_BOXES: Record<
   MediaPosition,
   { x: number; y: number; w: number; h: number; alignX: 'left' | 'center' | 'right'; alignY: 'top' | 'center' | 'bottom' }
@@ -283,6 +274,9 @@ export type ControlMedia = {
   bytes: number | null;
   uploadedBy: string;
   createdAt: string;
+  /** Saved into the streamer's media folder by the relay (and gone from
+   *  Broadside's storage). Until then it waits for the relay to come online. */
+  onPc: boolean;
 };
 
 /** Validates a command request. Anything but these two exact shapes is

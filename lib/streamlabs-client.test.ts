@@ -167,8 +167,15 @@ describe('StreamlabsClient', () => {
   });
 
   describe('media sources', () => {
-    const prefix = 'https://broadside.test/sc/';
-    const withMedia = (url: string) => {
+    const folder = 'D:\\Stream\\Broadside media';
+    const id = '77777777-7777-4777-8777-777777777777';
+    const legacyUrlPrefix = 'https://broadside.test/sc/';
+    const allowed = { folder, legacyUrlPrefix };
+    const placement = { position: { x: 10, y: 20 }, scale: { x: 0.5, y: 0.5 } };
+
+    /** Handlers where `media` is an existing media source with these
+     *  settings, and the editor command adds a node with `name`. */
+    const handlersFor = (settings: Record<string, unknown>, name = 'Broadside · Fog (ab12)') => {
       const scene: RawScene = {
         ...live,
         nodes: [
@@ -178,118 +185,136 @@ describe('StreamlabsClient', () => {
       };
       return {
         ...baseHandlers(),
-        'ScenesService.getScene': ([id]: unknown[]) => (id === live.id ? scene : null),
-        'Source["src-media"].getSettings': () => ({ url }),
+        'ScenesService.getScene': ([sid]: unknown[]) => (sid === live.id ? scene : null),
+        'Source["src-media"].getSettings': () => settings,
         'Source["src-cam"].getSettings': () => ({}),
-        'Scene["scene-live"].createAndAddSource': () => ({ id: 'new', sourceId: 'src-new', resourceId: 'SceneItem["scene-live","new","src-new"]' }),
-      };
-    };
-
-    /** Handlers where the editor command adds a node with the given name. */
-    const withCreated = (name: string) => {
-      const scene: RawScene = { ...live, nodes: [...(live.nodes ?? [])] };
-      return {
-        ...withMedia(`${prefix}x`),
-        'ScenesService.getScene': ([id]: unknown[]) => (id === live.id ? scene : null),
-        'EditorCommandsService.executeCommand': () => {
-          scene.nodes = [...(scene.nodes ?? []), { id: 'new', name, sceneNodeType: 'item', visible: true, sourceId: 'src-new' }];
+        'EditorCommandsService.executeCommand': ([command]: unknown[]) => {
+          if (command === 'CreateNewItemCommand') {
+            scene.nodes = [...(scene.nodes ?? []), { id: 'new', name, sceneNodeType: 'item', visible: true, sourceId: 'src-new' }];
+          }
           return true;
         },
+        'Scene["scene-live"].createAndAddSource': () => ({ id: 'new', sourceId: 'src-new' }),
         'SceneItem.*': () => true,
       };
     };
+    const newItem = 'SceneItem["scene-live","new","src-new"]';
 
-    const imageSettings = (url: string) => ({
-      url,
-      width: 1920,
-      height: 1080,
-      reroute_audio: true,
-      shutdown: true,
-      restart_when_active: true,
-    });
-
-    it("adds an image through the editor's own new-source command, leaving its placement alone", async () => {
-      const { client, fake } = await connected(withCreated('Broadside · Fog (ab12)'));
-      await client.addMediaSource('scene-live', 'Broadside · Fog (ab12)', { kind: 'image', url: `${prefix}m?k=key` });
+    it("adds an image as an image source on its file, through the editor's own command, hidden and placed", async () => {
+      const { client, fake } = await connected(handlersFor({}));
+      await client.addMediaSource('scene-live', 'Broadside · Fog (ab12)', folder, {
+        kind: 'image',
+        file: `${id}.png`,
+        loop: false,
+        placement,
+      });
       const create = fake.sent.find((m) => m.method === 'executeCommand')!;
-      expect(create.params.resource).toBe('EditorCommandsService');
       expect(create.params.args).toEqual([
         'CreateNewItemCommand',
         'scene-live',
         'Broadside · Fog (ab12)',
-        'browser_source',
-        imageSettings(`${prefix}m?k=key`),
+        'image_source',
+        { file: `${folder}\\${id}.png`, unload: true },
         { sourceAddOptions: {}, display: 'horizontal' },
       ]);
-      const methods = fake.sent.map((m) => m.method);
-      expect(methods).not.toContain('createAndAddSource');
-      expect(methods).not.toContain('stretchToScreen');
-      expect(methods).not.toContain('setTransform');
-      expect(fake.sent.at(-1)).toMatchObject({
-        method: 'setVisibility',
-        params: { resource: 'SceneItem["scene-live","new","src-new"]', args: [false] },
-      });
-    });
-
-    it("falls back to the scene's createAndAddSource when the editor command isn't there", async () => {
-      const { client, fake } = await connected(withMedia(`${prefix}x`));
-      await client.addMediaSource('scene-live', 'Broadside · Fog (ab12)', { kind: 'image', url: `${prefix}m?k=key` });
-      const create = fake.sent.find((m) => m.method === 'createAndAddSource')!;
-      expect(create.params.resource).toBe('Scene["scene-live"]');
-      expect(create.params.args).toEqual(['Broadside · Fog (ab12)', 'browser_source', imageSettings(`${prefix}m?k=key`)]);
-    });
-
-    it('adds a video as a native media source, then finds it by name and places it', async () => {
-      const name = 'Broadside · Clip (ab12)';
-      const handlers = withCreated(name);
-      const { client, fake } = await connected(handlers);
-      const placement = { position: { x: 10, y: 20 }, scale: { x: 0.5, y: 0.5 } };
-      await client.addMediaSource('scene-live', name, { kind: 'video', url: `${prefix}m/file?k=key`, loop: false, placement });
-      const create = fake.sent.find((m) => m.method === 'executeCommand')!;
-      expect(create.params.args.slice(0, 5)).toEqual([
-        'CreateNewItemCommand',
-        'scene-live',
-        name,
-        'ffmpeg_source',
-        {
-          is_local_file: false,
-          input: `${prefix}m/file?k=key`,
-          looping: false,
-          restart_on_activate: true,
-          close_when_inactive: true,
-          clear_on_media_end: true,
-        },
-      ]);
-      const item = fake.sent.filter((m) => m.params.resource === 'SceneItem["scene-live","new","src-new"]');
+      const item = fake.sent.filter((m) => m.params.resource === newItem);
       expect(item.map((m) => [m.method, m.params.args])).toEqual([
         ['setVisibility', [false]],
         ['setTransform', [placement]],
       ]);
-      expect(fake.sent.at(-1)).toMatchObject({
-        method: 'executeCommand',
-        params: { resource: 'EditorCommandsService', args: ['SetAudioSettingsCommand', 'src-new', { monitoringType: 2 }] },
+      expect(fake.sent.map((m) => m.method)).not.toContain('createAndAddSource');
+      // An image has no sound to monitor.
+      expect(fake.sent.filter((m) => m.method === 'executeCommand')).toHaveLength(1);
+    });
+
+    it('adds a video as a local media source, with its sound monitored', async () => {
+      const { client, fake } = await connected(handlersFor({}, 'Broadside · Clip (ab12)'));
+      await client.addMediaSource('scene-live', 'Broadside · Clip (ab12)', `${folder}\\`, {
+        kind: 'video',
+        file: `${id}.mov`,
+        loop: true,
+        placement,
       });
+      const [create, audio] = fake.sent.filter((m) => m.method === 'executeCommand');
+      expect(create.params.args[3]).toBe('ffmpeg_source');
+      expect(create.params.args[4]).toEqual({
+        is_local_file: true,
+        local_file: `${folder}\\${id}.mov`,
+        looping: true,
+        restart_on_activate: true,
+        close_when_inactive: true,
+        clear_on_media_end: true,
+      });
+      expect(fake.sent.filter((m) => m.params.resource === newItem).map((m) => m.method)).toEqual([
+        'setVisibility',
+        'setTransform',
+      ]);
+      expect(audio.params.args).toEqual(['SetAudioSettingsCommand', 'src-new', { monitoringType: 2 }]);
     });
 
-    it('removes a media source whose input is a Broadside media URL', async () => {
-      const handlers = { ...withMedia('unused'), 'Source["src-media"].getSettings': () => ({ input: `${prefix}abc/file?k=1` }) };
+    it("falls back to the scene's createAndAddSource when the editor command isn't there", async () => {
+      const handlers = {
+        ...handlersFor({}),
+        'EditorCommandsService.executeCommand': () => {
+          throw new Error('no such service');
+        },
+      };
       const { client, fake } = await connected(handlers);
-      await client.removeMediaSource('scene-live', 'media', prefix);
-      expect(fake.sent.at(-1)).toMatchObject({ method: 'remove' });
+      await client.addMediaSource('scene-live', 'Broadside · Fog (ab12)', folder, {
+        kind: 'image',
+        file: `${id}.png`,
+        loop: false,
+        placement,
+      });
+      const create = fake.sent.find((m) => m.method === 'createAndAddSource')!;
+      expect(create.params.resource).toBe('Scene["scene-live"]');
+      expect(create.params.args).toEqual(['Broadside · Fog (ab12)', 'image_source', { file: `${folder}\\${id}.png`, unload: true }]);
     });
 
-    it('removes a source pointing at the media page', async () => {
-      const { client, fake } = await connected(withMedia(`${prefix}abc?k=1`));
-      await client.removeMediaSource('scene-live', 'media', prefix);
+    it("won't add a file that isn't an upload in the folder", async () => {
+      const { client, fake } = await connected(handlersFor({}));
+      for (const file of ['..\\..\\Windows\\win.ini', 'notes.txt', `sub\\${id}.png`]) {
+        await expect(
+          client.addMediaSource('scene-live', 'Broadside · X', folder, { kind: 'image', file, loop: false, placement }),
+        ).rejects.toThrow(/media folder/);
+      }
+      expect(fake.sent.map((m) => m.method)).not.toContain('executeCommand');
+    });
+
+    it.each([
+      ['an image source on a file in the folder', { file: `${folder}\\${id}.png` }],
+      ['a media source on a file in the folder, written differently', { local_file: `d:/stream/broadside media/${id}.MOV` }],
+      ['an old one on the media page', { url: `${legacyUrlPrefix}abc?k=1` }],
+      ['an old one on the media file URL', { input: `${legacyUrlPrefix}abc/file?k=1` }],
+    ])('removes %s', async (_, settings) => {
+      const { client, fake } = await connected(handlersFor(settings));
+      await client.removeMediaSource('scene-live', 'media', allowed);
       expect(fake.sent.at(-1)).toMatchObject({ method: 'remove', params: { resource: 'SceneItem["scene-live","media","src-media"]' } });
     });
 
-    it('refuses to remove anything else, whatever it is called', async () => {
-      const { client, fake } = await connected(withMedia('https://elsewhere.test/sc/abc'));
-      await expect(client.removeMediaSource('scene-live', 'media', prefix)).rejects.toThrow(/Only added media/);
-      await expect(client.removeMediaSource('scene-live', 'cam', prefix)).rejects.toThrow(/Only added media/);
-      await expect(client.removeMediaSource('scene-live', 'folder', prefix)).rejects.toThrow(/Only added media/);
+    it.each([
+      ['a file elsewhere', { local_file: `D:\\Videos\\${id}.mp4` }],
+      ['a file in a folder inside it', { file: `${folder}\\old\\${id}.png` }],
+      ['a file not named like an upload', { file: `${folder}\\intro.mp4` }],
+      ['a web page', { url: 'https://elsewhere.test/sc/abc' }],
+    ])('refuses to remove %s, whatever it is called', async (_, settings) => {
+      const { client, fake } = await connected(handlersFor(settings));
+      await expect(client.removeMediaSource('scene-live', 'media', allowed)).rejects.toThrow(/Only added media/);
       expect(fake.sent.map((m) => m.method)).not.toContain('remove');
+    });
+
+    it('refuses sources that are not media, and folders', async () => {
+      const { client, fake } = await connected(handlersFor({ file: `${folder}\\${id}.png` }));
+      await expect(client.removeMediaSource('scene-live', 'cam', allowed)).rejects.toThrow(/Only added media/);
+      await expect(client.removeMediaSource('scene-live', 'folder', allowed)).rejects.toThrow(/Only added media/);
+      expect(fake.sent.map((m) => m.method)).not.toContain('remove');
+    });
+
+    it('with no folder set, removes only the old web-based ones', async () => {
+      const { client } = await connected(handlersFor({ file: `${folder}\\${id}.png` }));
+      await expect(
+        client.removeMediaSource('scene-live', 'media', { folder: null, legacyUrlPrefix }),
+      ).rejects.toThrow(/Only added media/);
     });
   });
 
