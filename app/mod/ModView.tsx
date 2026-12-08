@@ -19,6 +19,7 @@ import type { ModActionsSegment } from './ModActions';
 import { useElementHeight } from '@/lib/use-element-height';
 import { useInvalidateOnChange } from '@/lib/use-invalidate-on-change';
 import { queryKeys } from '@/lib/query-keys';
+import { fetchSegmentsData, type SegmentsData } from '@/lib/segments-query';
 import { useConfirm } from '@/components/ui/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
@@ -37,6 +38,11 @@ function isStatusKey(s: string): s is StatusKey {
 
 type Counts = { pending: number; approved: number; played: number; rejected: number; total: number };
 type QueueData = { submissions: Submission[]; nowPlaying: Submission | null; counts: Counts };
+
+// Module-level so select keeps a stable identity and only reruns when the
+// cached data changes.
+const selectModSegments = (d: SegmentsData): ModActionsSegment[] =>
+  d.segments.map((s) => ({ id: s.id, name: s.name }));
 
 const EMPTY_COUNTS: Counts = { pending: 0, approved: 0, played: 0, rejected: 0, total: 0 };
 
@@ -122,12 +128,9 @@ export function ModView({
   const segmentsKey = queryKeys.segments(streamId);
   const { data: segmentsData } = useQuery({
     queryKey: segmentsKey,
-    queryFn: async (): Promise<ModActionsSegment[]> => {
-      const r = await fetch('/api/segments');
-      if (!r.ok) return [];
-      const data = await r.json();
-      return (data.segments || []).map((s: { id: string; name: string }) => ({ id: s.id, name: s.name }));
-    },
+    // Same cache entry as the deck's: fetch the shared shape, narrow with select.
+    queryFn: fetchSegmentsData,
+    select: selectModSegments,
     enabled: canCurate,
     refetchInterval: 120000,
   });

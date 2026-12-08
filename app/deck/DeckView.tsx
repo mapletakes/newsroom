@@ -7,6 +7,7 @@ import type { Submission } from '@/components/SubmissionCard';
 import { formatDuration, kindCategory, type KindCategory } from '@/lib/url';
 import { positionsFromOrder, insertAtIndex, isSameOrder, byPosition } from '@/lib/reorder';
 import { queryKeys } from '@/lib/query-keys';
+import { fetchSegmentsData, type SegmentsData } from '@/lib/segments-query';
 import { QuickLinksDrawer } from './QuickLinksDrawer';
 import { QuestionsPanel } from '@/components/QuestionsPanel';
 import { DeckRail } from '@/components/DeckRail';
@@ -60,7 +61,6 @@ import { SegmentBlock, type Segment } from './SegmentBlock';
 import { ActiveItemCard } from './ActiveItemCard';
 
 type QueueData = { submissions: Submission[]; nowPlayingId: string | null };
-type SegmentsData = { segments: Segment[]; ungroupedPosition: number };
 
 export function DeckView({
   displayName,
@@ -104,7 +104,7 @@ export function DeckView({
   markerOnOpen?: boolean;
 }) {
   const queryClient = useQueryClient();
-  const queueKey = queryKeys.queue(streamId, 'approved');
+  const queueKey = queryKeys.deckQueue(streamId);
   const segmentsKey = queryKeys.segments(streamId);
   const headerRef = useRef<HTMLElement>(null);
   const headerHeight = useElementHeight(headerRef);
@@ -133,13 +133,7 @@ export function DeckView({
       const current = queryClient.getQueryData<SegmentsData>(segmentsKey);
       if (current) return current;
     }
-    const r = await fetch('/api/segments');
-    if (!r.ok) return { segments: [], ungroupedPosition: 0 };
-    const data = await r.json();
-    return {
-      segments: data.segments || [],
-      ungroupedPosition: typeof data.ungroupedPosition === 'number' ? data.ungroupedPosition : 0,
-    };
+    return fetchSegmentsData();
   }, [segmentsKey, queryClient]);
 
   const { data: queueData, isPending: queueLoading } = useQuery({

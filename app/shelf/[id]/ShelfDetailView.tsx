@@ -11,6 +11,7 @@ import { SimpleTooltip } from '@/components/ui/tooltip';
 import { useConfirm } from '@/components/ui/confirm-dialog';
 import { positionsFromOrder, insertAtIndex, isSameOrder, byPosition } from '@/lib/reorder';
 import { queryKeys } from '@/lib/query-keys';
+import { fetchSegmentsData, type SegmentsData } from '@/lib/segments-query';
 import { toast } from 'sonner';
 import {
   DndContext,
@@ -46,12 +47,9 @@ async function fetchShelf(shelfId: string): Promise<ShelfData> {
   return { list: data.list, items: data.items || [], segments: data.segments || [] };
 }
 
-async function fetchDeckSegments(): Promise<DeckSegment[]> {
-  const r = await fetch('/api/segments');
-  if (!r.ok) return [];
-  const data = await r.json();
-  return data.segments || [];
-}
+// queryKeys.segments is shared with the deck and mod view, so fetch the shared
+// shape and narrow it with select rather than caching a list of our own.
+const selectDeckSegments = (d: SegmentsData): DeckSegment[] => d.segments;
 
 export function ShelfDetailView({
   shelfId,
@@ -88,7 +86,11 @@ export function ShelfDetailView({
   const items = useMemo(() => data?.items ?? [], [data]);
   const segments = useMemo(() => data?.segments ?? [], [data]);
 
-  const { data: deckSegments = [] } = useQuery({ queryKey: queryKeys.segments(streamId), queryFn: fetchDeckSegments });
+  const { data: deckSegments = [] } = useQuery({
+    queryKey: queryKeys.segments(streamId),
+    queryFn: fetchSegmentsData,
+    select: selectDeckSegments,
+  });
 
   const [name, setName] = useState('');
   const editingNameRef = useRef(false);

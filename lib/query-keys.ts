@@ -4,10 +4,17 @@
 export const queryKeys = {
   queue: (streamId: string | null, status?: string) =>
     status ? (['queue', streamId, status] as const) : (['queue', streamId] as const),
+  // The deck's approved queue. Not queue(streamId, 'approved'): the mod view's
+  // Approved tab caches a different shape there (it carries tab counts and the
+  // full now-playing row), and the cache is shared across client-side
+  // navigation. Still under the ['queue', streamId] prefix, so invalidating
+  // every queue filter reaches it.
+  deckQueue: (streamId: string | null) => ['queue', streamId, 'deck'] as const,
   questions: (streamId: string | null, status?: string) =>
     status ? (['questions', streamId, status] as const) : (['questions', streamId] as const),
   modStatus: (streamId: string | null) => ['mod-status', streamId] as const,
   raffle: (streamId: string | null) => ['raffle', streamId] as const,
+  // Always holds SegmentsData (lib/segments-query); readers wanting less use `select`.
   segments: (streamId: string | null) => ['segments', streamId] as const,
   quickLinks: () => ['quick-links'] as const,
   shelves: () => ['shelves'] as const,

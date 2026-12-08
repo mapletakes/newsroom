@@ -15,6 +15,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { Toaster } from '@/components/ui/sonner';
+import { queryKeys } from '@/lib/query-keys';
 import { ModView } from './ModView';
 
 function makeSub(
@@ -118,8 +119,8 @@ function installMockBackend(
   return { state, patches };
 }
 
-function renderModView(overrides: { isMod?: boolean; canCurate?: boolean } = {}) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function renderModView(overrides: { isMod?: boolean; canCurate?: boolean; client?: QueryClient } = {}) {
+  const client = overrides.client ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <TooltipProvider>
@@ -250,6 +251,25 @@ describe('ModView — keyboard triage', () => {
 // canCurate boolean for both a curate-authorized mod and the streamer (see
 // sessionCanCurate/ModView's canCurate prop), never by role directly.
 describe('ModView — approve into a segment', () => {
+  // React Query's cache outlives client-side navigation, so a curate mod
+  // coming from the deck lands here with the deck's segments entry already
+  // cached. That entry used to be a different shape from the mod view's, and
+  // `segments.map` threw on mount.
+  it('mounts cleanly over the segments cache the deck leaves behind', async () => {
+    installMockBackend([makeSub('a', 'Item A', 'pending')], [{ id: 'seg-1', name: 'Politics' }]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(queryKeys.segments('mock-stream'), {
+      segments: [{ id: 'seg-1', name: 'Politics', position: 0, collapsed: false }],
+      ungroupedPosition: 0,
+    });
+    const user = userEvent.setup();
+    renderModView({ isMod: true, canCurate: true, client });
+
+    await screen.findByText('Item A');
+    await user.click(await screen.findByRole('button', { name: /approve into a segment/i }));
+    expect(await screen.findByText('Politics')).toBeInTheDocument();
+  });
+
   it('is unavailable without canCurate, even for a mod', async () => {
     installMockBackend([makeSub('a', 'Item A', 'pending')], [{ id: 'seg-1', name: 'Politics' }]);
     renderModView({ isMod: true, canCurate: false });
