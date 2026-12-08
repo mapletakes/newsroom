@@ -32,6 +32,7 @@ import {
   parseSnapshot,
 } from './stream-control';
 import type { Session } from './session';
+import { mediaMimeOf } from './stream-control-shared';
 
 const item = (id: string, extra: Record<string, unknown> = {}) => ({
   id,
@@ -246,5 +247,23 @@ describe('mediaPlacement', () => {
 
   it('treats an unknown size as 1080p', () => {
     expect(mediaPlacement('full', null, null)).toEqual(mediaPlacement('full', 1920, 1080));
+  });
+});
+
+describe('mediaMimeOf', () => {
+  it("takes the browser's type when it's one we accept", () => {
+    expect(mediaMimeOf({ type: 'video/quicktime', name: 'clip.mov' })).toBe('video/quicktime');
+    expect(mediaMimeOf({ type: 'image/png', name: 'a.png' })).toBe('image/png');
+  });
+
+  it("works it out from the extension when the browser doesn't know", () => {
+    expect(mediaMimeOf({ type: '', name: 'Clip.MOV' })).toBe('video/quicktime');
+    expect(mediaMimeOf({ type: '', name: 'photo.jpeg' })).toBe('image/jpeg');
+  });
+
+  it('refuses anything else', () => {
+    expect(mediaMimeOf({ type: 'video/x-msvideo', name: 'old.mov' })).toBeNull();
+    expect(mediaMimeOf({ type: '', name: 'notes.txt' })).toBeNull();
+    expect(mediaMimeOf({ type: '', name: 'noextension' })).toBeNull();
   });
 });

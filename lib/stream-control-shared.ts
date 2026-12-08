@@ -112,7 +112,19 @@ export const MEDIA_TYPES: Record<string, { kind: 'image' | 'video'; ext: string 
   'image/webp': { kind: 'image', ext: 'webp' },
   'video/mp4': { kind: 'video', ext: 'mp4' },
   'video/webm': { kind: 'video', ext: 'webm' },
+  'video/quicktime': { kind: 'video', ext: 'mov' },
 };
+
+/** A file's media type: what the browser says, or from its extension when the
+ *  browser says nothing (Windows often has no type registered for .mov). */
+export function mediaMimeOf(file: { type: string; name: string }): string | null {
+  if (MEDIA_TYPES[file.type]) return file.type;
+  if (file.type) return null;
+  const ext = file.name.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1];
+  const alias: Record<string, string> = { jpeg: 'jpg' };
+  const found = Object.entries(MEDIA_TYPES).find(([, t]) => t.ext === (ext && (alias[ext] ?? ext)));
+  return found ? found[0] : null;
+}
 
 /** Every source the relay adds is named with this, which is how the panel
  *  knows which sources can be removed. The relay doesn't trust the name: it

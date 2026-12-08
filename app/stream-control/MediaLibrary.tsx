@@ -15,6 +15,7 @@ import {
   MEDIA_POSITIONS,
   MEDIA_POSITION_LABEL,
   MEDIA_TYPES,
+  mediaMimeOf,
   type ControlMedia,
   type ControlSnapshot,
   type MediaPosition,
@@ -23,7 +24,7 @@ import {
 
 const ERRORS: Record<string, string> = {
   'too-large': 'That file is over 50 MB.',
-  'unsupported-type': 'Only PNG, JPEG, GIF, WebP, MP4 and WebM files can be uploaded.',
+  'unsupported-type': 'Only PNG, JPEG, GIF, WebP, MP4, WebM and MOV files can be uploaded.',
   'too-many-media': 'This channel has as many uploads as it can hold. Delete one first.',
   'missing-name': 'Give it a name.',
   'upload-missing': "The upload didn't finish. Try again.",
@@ -126,15 +127,20 @@ export function MediaLibrary({
   const upload = useMutation({
     mutationFn: async () => {
       if (!file) throw new Error('Pick a file first.');
+      const mime = mediaMimeOf(file);
+      if (!mime) throw new Error(ERRORS['unsupported-type']);
       const size = await measure(file);
       const started = await api('/api/stream-control/media', 'POST', {
         name: name.trim() || file.name.replace(/\.[^.]+$/, ''),
-        mime: file.type,
+        mime,
         bytes: file.size,
         ...(size ?? {}),
       });
       setProgress(0);
-      await putFile(String(started.uploadUrl), file, setProgress);
+      // Storage checks the type the file is sent with, so send the one worked
+      // out above even when the browser didn't know it.
+      const typed = file.type === mime ? file : new File([file], file.name, { type: mime });
+      await putFile(String(started.uploadUrl), typed, setProgress);
       await api(`/api/stream-control/media/${started.id}/ready`, 'POST');
     },
     onMutate: () => setError(null),
@@ -159,7 +165,7 @@ export function MediaLibrary({
 
   const pick = (f: File | null) => {
     setError(null);
-    if (f && !MEDIA_TYPES[f.type]) {
+    if (f && !mediaMimeOf(f)) {
       setError(ERRORS['unsupported-type']);
       f = null;
     } else if (f && f.size > MAX_MEDIA_BYTES) {
@@ -185,7 +191,7 @@ export function MediaLibrary({
           ref={fileInput}
           type="file"
           aria-label="File"
-          accept={Object.keys(MEDIA_TYPES).join(',')}
+          accept={[...Object.keys(MEDIA_TYPES), '.mov'].join(',')}
           onChange={(e) => pick(e.target.files?.[0] ?? null)}
           className="text-sm"
         />
