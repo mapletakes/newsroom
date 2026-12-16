@@ -14,6 +14,13 @@
 //  - attributes that name users, sessions or tokens are dropped.
 // That's best effort: a publisher can still hide a subscriber id somewhere
 // invisible, which is why the extension opens the snapshot for a look.
+//
+// Pages that paint onto <canvas> leave nothing in the DOM to copy. Ordinary
+// canvases (charts, maps) are kept as pictures of what they showed. Google
+// Docs paints its whole text that way, so a Doc is captured from Google's
+// plain view of it instead (/mobilebasic, fetched with the reader's own
+// sign-in, so private docs they can open work too). lib/archive-sources.ts
+// has the server's copy of that rule.
 
 function broadsideCapture(doc, scrubTerms) {
   var win = doc.defaultView;
@@ -22,6 +29,22 @@ function broadsideCapture(doc, scrubTerms) {
     el.setAttribute(name, value);
     live.push([el, name]);
   }
+
+  // What each canvas is showing, as a picture. Canvases that read another
+  // site's images are "tainted" and refuse; they're left out.
+  var canvases = [];
+  doc.querySelectorAll('canvas').forEach(function (c) {
+    if (!c.width || !c.height || c.width * c.height > 4000000) return;
+    try {
+      var data = c.toDataURL('image/png');
+      if (data.length > 64 && data.length < 1500000) {
+        mark(c, 'data-broadside-canvas', String(canvases.length));
+        canvases.push({ data: data, w: c.clientWidth || c.width, h: c.clientHeight || c.height });
+      }
+    } catch {
+      /* tainted */
+    }
+  });
 
   // The image each <img> actually shows, after srcset and lazy loading.
   doc.querySelectorAll('img').forEach(function (img) {
@@ -64,6 +87,17 @@ function broadsideCapture(doc, scrubTerms) {
     var flipped = /media\s*=/.test(el.getAttribute('onload') || '');
     if (media && media !== 'all' && !flipped) style.setAttribute('media', media);
     el.replaceWith(style);
+  });
+  root.querySelectorAll('canvas[data-broadside-canvas]').forEach(function (el) {
+    var shot = canvases[Number(el.getAttribute('data-broadside-canvas'))];
+    var img = doc.createElement('img');
+    img.setAttribute('src', shot.data);
+    img.setAttribute('alt', '');
+    img.setAttribute('width', String(Math.round(shot.w)));
+    img.setAttribute('height', String(Math.round(shot.h)));
+    if (el.getAttribute('class')) img.setAttribute('class', el.getAttribute('class'));
+    if (el.getAttribute('style')) img.setAttribute('style', el.getAttribute('style'));
+    el.replaceWith(img);
   });
   if (adopted) {
     var extra = doc.createElement('style');
@@ -129,13 +163,44 @@ function broadsideCapture(doc, scrubTerms) {
   };
 }
 
+// The plain, server-rendered view of a Google Doc, or null for any other
+// page. Same rule as renderableUrl() in lib/archive-sources.ts.
+function broadsidePlainView(href) {
+  var m = /^https:\/\/docs\.google\.com\/document(\/u\/\d+)?\/d\/([A-Za-z0-9_-]{20,})(\/|$|\?|#)/.exec(href || '');
+  return m ? 'https://docs.google.com/document' + (m[1] || '') + '/d/' + m[2] + '/mobilebasic' : null;
+}
+
+// Captures the tab: from its plain view when it has one, else as rendered.
+// Always resolves; `error` explains a capture that can't be done.
+async function broadsideCaptureTab(doc, scrubTerms) {
+  var href = doc.location ? doc.location.href : '';
+  var plain = broadsidePlainView(href);
+  if (!plain) return broadsideCapture(doc, scrubTerms);
+  var res;
+  try {
+    res = await fetch(plain, { credentials: 'include' });
+  } catch {
+    return { error: 'could not load the document' };
+  }
+  if (!res.ok || /accounts\.google\.com/.test(res.url)) return { error: 'Google would not show this document (HTTP ' + res.status + ')' };
+  var parsed = new DOMParser().parseFromString(await res.text(), 'text/html');
+  // The whole document is the content: keep email addresses in it.
+  var content = parsed.querySelector('.doc-content') || parsed.body;
+  if (content) content.setAttribute('role', 'main');
+  var out = broadsideCapture(parsed, scrubTerms);
+  out.url = href;
+  out.title = doc.title || out.title;
+  return out;
+}
+
 if (typeof module !== 'undefined') {
-  module.exports = { broadsideCapture: broadsideCapture };
+  module.exports = { broadsideCapture: broadsideCapture, broadsideCaptureTab: broadsideCaptureTab, broadsidePlainView: broadsidePlainView };
 }
 
 // As an injected script, the value of this last expression is what
-// chrome.scripting.executeScript hands back to background.js.
+// chrome.scripting.executeScript hands back to background.js (a promise is
+// waited for).
 // eslint-disable-next-line @typescript-eslint/no-unused-expressions
 typeof document !== 'undefined' && typeof module === 'undefined'
-  ? broadsideCapture(document, globalThis.__broadsideScrubTerms || [])
+  ? broadsideCaptureTab(document, globalThis.__broadsideScrubTerms || [])
   : null;

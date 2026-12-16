@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bestFromSrcset, freezeHtml, freezePage, SiteRefusedError, type FetchBytes } from './archive-freeze';
+import { bestFromSrcset, freezeHtml, freezePage, isEmptyCapture, SiteRefusedError, type FetchBytes } from './archive-freeze';
 
 const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
 
@@ -188,6 +188,49 @@ describe('freezePage', () => {
     await expect(freezePage(PAGE, { fetchBytes: fakeFetch({}) })).rejects.toThrow(/404/);
     const pdf = fakeFetch({ [PAGE]: ['application/pdf', '%PDF'] });
     await expect(freezePage(PAGE, { fetchBytes: pdf })).rejects.toThrow(/not an HTML/);
+  });
+});
+
+describe('freezePage — script-drawn apps', () => {
+  const DOC = 'https://docs.google.com/document/d/1kQ0ICqrD8ZbyAEnavB4F2iUDZ8XOBAskhVJGlqDT1ao/preview?tab=t.0#';
+  const PLAIN = 'https://docs.google.com/document/d/1kQ0ICqrD8ZbyAEnavB4F2iUDZ8XOBAskhVJGlqDT1ao/mobilebasic';
+
+  it('freezes a Google Doc from its plain view, naming the link that was shared', async () => {
+    const fetchBytes = fakeFetch({
+      [DOC]: ['text/html', "<html><body>JavaScript isn't enabled in your browser</body></html>"],
+      [PLAIN]: ['text/html', '<html><head><title>My doc</title></head><body><div class="doc-content"><p>The whole text.</p></div></body></html>'],
+    });
+    const r = await freezePage(DOC, { fetchBytes, capturedAt: at });
+    expect(fetchBytes.calls[0]).toBe(PLAIN);
+    expect(fetchBytes.calls).not.toContain(DOC);
+    expect(r.html).toContain('The whole text.');
+    expect(r.finalUrl).toBe(DOC);
+    expect(r.html).toContain(`href="${DOC.replace(/&/g, '&amp;')}"`);
+  });
+
+  it('reports a doc behind Google sign-in as refused, with no free copy to look for', async () => {
+    const fetchBytes = (async (url: string) => ({
+      url: url === PLAIN ? 'https://accounts.google.com/v3/signin/identifier?continue=x' : url,
+      status: 200,
+      contentType: 'text/html',
+      bytes: Buffer.from('<html><body>Sign in</body></html>'),
+      truncated: false,
+    })) as FetchBytes;
+    const err = await freezePage(DOC, { fetchBytes }).catch((e) => e);
+    expect(err).toBeInstanceOf(SiteRefusedError);
+    expect(err.freeCopyPossible).toBe(false);
+  });
+});
+
+describe('isEmptyCapture', () => {
+  it('flags a page with no text or pictures, ignoring the banner and styles', async () => {
+    const shell = await freezeHtml('<html><head><style>.x{color:red}</style></head><body><div class="app"><canvas></canvas></div></body></html>', PAGE, {
+      fetchBytes: fakeFetch({}),
+    });
+    expect(shell.textChars).toBe(0);
+    expect(isEmptyCapture(shell)).toBe(true);
+    const page = await freezeHtml(`<html><body><p>${'word '.repeat(40)}</p></body></html>`, PAGE, { fetchBytes: fakeFetch({}) });
+    expect(isEmptyCapture(page)).toBe(false);
   });
 });
 

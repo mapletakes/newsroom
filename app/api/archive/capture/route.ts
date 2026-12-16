@@ -17,7 +17,7 @@ import { supabaseAdmin } from '@/lib/supabase';
 import { checkRateLimit, hashKey } from '@/lib/ratelimit';
 import { addToDeck } from '@/lib/deck-add';
 import { normalizeUrl } from '@/lib/url';
-import { freezeHtml } from '@/lib/archive-freeze';
+import { freezeHtml, isEmptyCapture } from '@/lib/archive-freeze';
 import { deleteArchive, storeSnapshot } from '@/lib/archive';
 import { broadcastQueueChange } from '@/lib/realtime';
 
@@ -66,6 +66,18 @@ export async function POST(req: NextRequest) {
     .maybeSingle();
   if (!stream || stream.approved === false) return fail('invalid token', 401);
 
+  // Freeze first: a capture that comes out empty shouldn't add anything.
+  let frozen;
+  try {
+    frozen = await freezeHtml(html, url);
+  } catch (err) {
+    console.error('archive capture failed:', (err as Error).message);
+    return fail('could not save the snapshot', 500);
+  }
+  // An empty shell (a page still loading, or one that paints onto a canvas)
+  // must not replace a real snapshot, or be published as one.
+  if (isEmptyCapture(frozen)) return fail('nothing readable was captured — let the page finish loading and try again', 422);
+
   // The item this page belongs to: the newest one with the same link, or a
   // new deck item when it isn't on the channel yet (archiving a page you're
   // reading is also the natural moment to add it).
@@ -91,10 +103,8 @@ export async function POST(req: NextRequest) {
   }
 
   let link: string;
-  let title: string | null;
+  const title = frozen.title;
   try {
-    const frozen = await freezeHtml(html, url);
-    title = frozen.title;
     link = await storeSnapshot(sb, frozen, {
       url,
       submissionId: item.id,

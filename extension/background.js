@@ -28,10 +28,18 @@ async function getConfig() {
   };
 }
 
-function flashBadge(ok) {
+const DEFAULT_TITLE = 'Add to The Broadside';
+
+// `reason`, on a failure, goes in the toolbar button's tooltip for a minute,
+// so a "!" can be explained by hovering it.
+function flashBadge(ok, reason) {
   chrome.action.setBadgeText({ text: ok ? '✓' : '!' });
   chrome.action.setBadgeBackgroundColor({ color: ok ? '#3a7d44' : '#b23a2e' });
-  setTimeout(() => chrome.action.setBadgeText({ text: '' }), 1600);
+  setTimeout(() => chrome.action.setBadgeText({ text: '' }), ok ? 1600 : 6000);
+  if (!ok && reason) {
+    chrome.action.setTitle({ title: `The Broadside: ${reason}` });
+    setTimeout(() => chrome.action.setTitle({ title: DEFAULT_TITLE }), 60000);
+  }
 }
 
 // `target` is { type: 'deck', segmentId } or { type: 'shelf', listId }.
@@ -83,7 +91,8 @@ async function archiveTab(tab) {
     });
     const [injection] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['capture.js'] });
     const page = injection && injection.result;
-    if (!page || !page.html) throw new Error('capture failed');
+    if (page && page.error) throw new Error(page.error);
+    if (!page || !page.html) throw new Error('could not read the page');
 
     const json = JSON.stringify({ url: page.url || tab.url, html: page.html });
     const gzipped = await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
@@ -93,10 +102,11 @@ async function archiveTab(tab) {
       body: gzipped,
     });
     const data = await r.json().catch(() => ({}));
-    flashBadge(r.ok && !!data.archive_url);
-    if (r.ok && data.archive_url) chrome.tabs.create({ url: data.archive_url, index: tab.index + 1 });
+    const ok = r.ok && !!data.archive_url;
+    flashBadge(ok, ok ? '' : data.error || `archive failed (HTTP ${r.status})`);
+    if (ok) chrome.tabs.create({ url: data.archive_url, index: tab.index + 1 });
   } catch (e) {
-    flashBadge(false);
+    flashBadge(false, (e && e.message) || 'archive failed');
   }
 }
 

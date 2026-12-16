@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "The Broadside Quick Add",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Add the current page, a link, or a video to your Broadside streamer deck or shelf, and archive pages as you see them.",
   "permissions": [
     "contextMenus",

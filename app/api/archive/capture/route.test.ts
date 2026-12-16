@@ -8,7 +8,8 @@ vi.mock('@/lib/ratelimit', () => ({ checkRateLimit: vi.fn(async () => ({ ok: tru
 vi.mock('@/lib/realtime', () => ({ broadcastQueueChange: vi.fn() }));
 vi.mock('@/lib/deck-add', () => ({ addToDeck: vi.fn(async () => ({ ok: true, expanded: false, count: 1 })) }));
 vi.mock('@/lib/archive-freeze', () => ({
-  freezeHtml: vi.fn(async () => ({ html: '<p>frozen</p>', title: 'Captured title', finalUrl: 'u', bytes: 10 })),
+  freezeHtml: vi.fn(async () => ({ html: '<p>frozen</p>', title: 'Captured title', finalUrl: 'u', bytes: 10, textChars: 500, images: 0 })),
+  isEmptyCapture: (r: { textChars: number; images: number }) => r.textChars < 120 && r.images === 0,
 }));
 vi.mock('@/lib/archive', () => ({
   storeSnapshot: vi.fn(async () => 'https://thebroadside.net/a/NEWSNAP123'),
@@ -37,6 +38,7 @@ vi.mock('@/lib/supabase', () => ({
 
 import { addToDeck } from '@/lib/deck-add';
 import { deleteArchive, storeSnapshot } from '@/lib/archive';
+import { freezeHtml } from '@/lib/archive-freeze';
 import { POST } from './route';
 
 const STREAM = { id: 'stream-1', twitch_login: 'mike', display_name: 'Mike', approved: true };
@@ -98,6 +100,19 @@ describe('POST /api/archive/capture', () => {
       values: { archive_url: 'https://thebroadside.net/a/NEWSNAP123', title: 'Captured title' },
     });
     expect(deleteArchive).not.toHaveBeenCalled();
+  });
+
+  it('turns away a capture with nothing readable in it, before touching the deck', async () => {
+    answers.streams = [STREAM];
+    vi.mocked(freezeHtml).mockResolvedValueOnce({
+      html: '<p></p>', title: 'Doc', finalUrl: 'u', bytes: 7, assetsInlined: 0, assetsDropped: 0,
+      recoveredParagraphs: 0, via: null, textChars: 0, images: 0,
+    });
+    const res = await post(PAGE);
+    expect(res.status).toBe(422);
+    expect((await res.json()).error).toMatch(/nothing readable/);
+    expect(addToDeck).not.toHaveBeenCalled();
+    expect(storeSnapshot).not.toHaveBeenCalled();
   });
 
   it('rejects bodies without a web URL or HTML', async () => {

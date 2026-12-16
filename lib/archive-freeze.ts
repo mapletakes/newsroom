@@ -32,6 +32,7 @@ import * as cheerio from 'cheerio';
 import type { Element } from 'domhandler';
 import { safeFetchBytes, type SafeFetchBytesResult, type SafeFetchOptions } from './safe-fetch';
 import { documentTokens, fontFaceUrls, pruneStylesheets } from './archive-css';
+import { isSignInWall, renderableUrl } from './archive-sources';
 import { findEmbeddedArticle, injectRecovered, isArticlePage, isMarkedPaywalled, paywalledSelectors } from './archive-recover';
 
 export type FetchBytes = (url: string, options?: SafeFetchOptions) => Promise<SafeFetchBytesResult>;
@@ -47,6 +48,10 @@ export type FreezeOptions = {
   // Fetch the page's assets through this prefix (an archive's raw-copy URL)
   // rather than from their own hosts.
   assetPrefix?: string;
+  // The URL the snapshot is "of", for the banner and finalUrl, when the HTML
+  // was fetched from a different view of it (see lib/archive-sources.ts).
+  // Defaults to pageUrl.
+  displayUrl?: string;
   // Fall back to the Wayback Machine's copy of a free article when the site
   // refuses us. Default true.
   wayback?: boolean;
@@ -61,7 +66,17 @@ export type FreezeResult = {
   assetsDropped: number;
   recoveredParagraphs: number; // article text restored from embedded data
   via: string | null; // set when the page came from another archive's copy
+  // Readable characters and pictures in the frozen page, banner aside. Both
+  // near zero means the capture caught an empty shell (a script-drawn app,
+  // a loading screen) rather than the page.
+  textChars: number;
+  images: number;
 };
+
+/** True when a frozen page has next to nothing a reader could see. */
+export function isEmptyCapture(r: Pick<FreezeResult, 'textChars' | 'images'>): boolean {
+  return r.textChars < 120 && r.images === 0;
+}
 
 /** The site refused our request outright (a bot wall, not a missing page)
  *  and no usable free copy exists elsewhere. Capturing it from the reader's
@@ -147,6 +162,16 @@ const DROP_ATTRS = new Set(['srcdoc', 'formaction', 'action', 'ping', 'integrity
  *  SiteRefusedError. Throws plain errors for missing or non-HTML pages. */
 export async function freezePage(url: string, options: FreezeOptions = {}): Promise<FreezeResult> {
   const fetchBytes = options.fetchBytes ?? safeFetchBytes;
+  // Script-only apps (Google Docs) are fetched through their plain view.
+  const alt = renderableUrl(url);
+  if (alt) {
+    const res = await fetchPage(fetchBytes, alt);
+    // A doc that isn't shared publicly: only the reader's own browser, signed
+    // in, can see it — and it's no business of the Wayback Machine's.
+    if (REFUSED.has(res.status) || isSignInWall(res.url)) throw new SiteRefusedError(res.status === 200 ? 401 : res.status, false);
+    if (res.status >= 400) throw new Error(`page returned HTTP ${res.status}`);
+    return freezeHtml(decode(res.bytes, res.contentType), res.url, { ...options, displayUrl: url });
+  }
   const res = await fetchPage(fetchBytes, url);
   if (REFUSED.has(res.status)) {
     const copy = options.wayback === false ? { kind: 'none' as const } : await waybackFreeCopy(url, fetchBytes);
@@ -241,6 +266,7 @@ export async function freezeHtml(html: string, pageUrl: string, options: FreezeO
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
   const deadline = Date.now() + (options.deadlineMs ?? 35000);
   const capturedAt = options.capturedAt ?? new Date();
+  const displayUrl = options.displayUrl ?? pageUrl;
 
   // scriptingEnabled: false parses <noscript> contents as real elements, which
   // is what a browser without JS shows — and our snapshot is exactly that.
@@ -417,6 +443,8 @@ export async function freezeHtml(html: string, pageUrl: string, options: FreezeO
     $(el).attr('style', rewriteCss($(el).attr('style') ?? '', baseUrl));
   }
 
+  const { textChars, images } = measureContent($);
+
   // --- Head metadata and the archive banner. ---
   const head = $('head');
   head.prepend('<meta name="robots" content="noindex, nofollow">');
@@ -424,19 +452,32 @@ export async function freezeHtml(html: string, pageUrl: string, options: FreezeO
   if (!$('meta[name="viewport"]').length) {
     head.append('<meta name="viewport" content="width=device-width, initial-scale=1">');
   }
-  $('body').prepend(banner(pageUrl, capturedAt, options.via));
+  $('body').prepend(banner(displayUrl, capturedAt, options.via));
 
   const out = '<!DOCTYPE html>\n' + $.html().replace(/^<!DOCTYPE[^>]*>\s*/i, '');
   return {
     html: out,
     title,
-    finalUrl: pageUrl,
+    finalUrl: displayUrl,
     bytes: Buffer.byteLength(out, 'utf8'),
     assetsInlined: inliner.inlined,
     assetsDropped: inliner.dropped,
     recoveredParagraphs,
     via: options.via?.name ?? null,
+    textChars,
+    images,
   };
+}
+
+/** What a reader would actually see: text outside <style>/<head>, and
+ *  pictures that survived inlining. Hidden elements still count — telling
+ *  them apart needs the CSS engine we don't have. */
+function measureContent($: cheerio.CheerioAPI): { textChars: number; images: number } {
+  const body = $('body').clone();
+  body.find('style, script, template').remove();
+  const textChars = body.text().replace(/\s+/g, '').length;
+  const images = body.find('img[src]').length;
+  return { textChars, images };
 }
 
 // ---------------------------------------------------------------------------

@@ -12,7 +12,7 @@
 
 import crypto from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { freezePage, SiteRefusedError, type FreezeResult } from './archive-freeze';
+import { freezePage, isEmptyCapture, SiteRefusedError, type FreezeResult } from './archive-freeze';
 
 const BASE = 'https://archive.today';
 const UA =
@@ -143,6 +143,10 @@ export async function createArchive(input: {
   const { sb, url } = input;
   try {
     const frozen = await freezePage(url);
+    // A page that only draws itself with scripts freezes to an empty shell;
+    // archive.today runs scripts, so it gets the fallback instead of us
+    // publishing a blank snapshot.
+    if (isEmptyCapture(frozen)) throw new Error(`nothing readable in the page (${frozen.textChars} characters, no images)`);
     return { url: await storeSnapshot(sb, frozen, { ...input, method: 'server' }), refused: false, waybackRequested: false };
   } catch (err) {
     const refused = err instanceof SiteRefusedError;

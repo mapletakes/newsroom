@@ -10,7 +10,8 @@ vi.mock('./archive-freeze', () => {
       super('refused');
     }
   }
-  return { SiteRefusedError, freezePage: vi.fn() };
+  const isEmptyCapture = (r: { textChars: number; images: number }) => r.textChars < 120 && r.images === 0;
+  return { SiteRefusedError, freezePage: vi.fn(), isEmptyCapture };
 });
 
 import { archiveSlugFromUrl, createArchive } from './archive';
@@ -75,5 +76,28 @@ describe('createArchive — sites that refuse us', () => {
     const { outcome, background } = run(false);
     expect((await outcome).waybackRequested).toBe(false);
     expect(background).not.toHaveBeenCalled();
+  });
+});
+
+describe('createArchive — empty captures', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('falls back to archive.today instead of storing a page with nothing readable in it', async () => {
+    vi.mocked(freezePage).mockResolvedValueOnce({
+      html: '<html><body></body></html>', title: 'Doc', finalUrl: 'https://app.example/doc', bytes: 26,
+      assetsInlined: 0, assetsDropped: 0, recoveredParagraphs: 0, via: null, textChars: 40, images: 0,
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 200 })));
+    const upload = vi.fn();
+    const outcome = await createArchive({
+      sb: { storage: { from: () => ({ upload }) } } as unknown as SupabaseClient,
+      url: 'https://app.example/doc',
+      submissionId: 's',
+      streamId: 't',
+      appUrl: 'https://thebroadside.net',
+    });
+    expect(outcome.url).toBe('https://archive.today/newest/https://app.example/doc');
+    expect(outcome.refused).toBe(false);
+    expect(upload).not.toHaveBeenCalled();
   });
 });
