@@ -1,4 +1,5 @@
 import { withSentryConfig } from '@sentry/nextjs';
+import { READER_SCRIPT_HASH } from './lib/archive-reader.mjs';
 
 // Surgical security headers. Deliberately NOT a full Content-Security-Policy:
 // only `frame-ancestors` (anti-clickjacking) and `img-src` are set, so we don't
@@ -24,9 +25,11 @@ const securityHeaders = [
 // Archived snapshots (/a/<id>, app/a/[id]/route.ts) are someone else's HTML
 // served from our domain, so they get a far stricter policy that makes them
 // inert even if lib/archive-freeze.ts missed something:
-//  - `sandbox` without allow-scripts / allow-same-origin: no script runs, and
-//    the document gets an opaque origin, so it can't read our cookies or call
-//    our API as the viewer;
+//  - `sandbox` without allow-same-origin: the document gets an opaque origin,
+//    so nothing in it can read our cookies, storage or API as the viewer;
+//  - scripts run only if they hash to our reading tools (lib/archive-reader.mjs,
+//    injected by the route): no 'unsafe-inline', so the page's own scripts,
+//    inline handlers and javascript: links stay dead;
 //  - `default-src 'none'` with data: only for images, fonts and media: the
 //    page can't load anything from the network (no tracking pixels, nothing
 //    that leaks the viewer's IP to the original site);
@@ -37,8 +40,9 @@ const snapshotHeaders = [
   {
     key: 'Content-Security-Policy',
     value: [
-      'sandbox allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation',
+      'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation',
       "default-src 'none'",
+      `script-src ${READER_SCRIPT_HASH}`,
       'img-src data:',
       'font-src data:',
       'media-src data:',
