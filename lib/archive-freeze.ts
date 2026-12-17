@@ -23,10 +23,13 @@
 // Size: the frozen page is served through a Vercel function, whose response
 // body is capped at 4.5 MB, so inlined assets share a byte budget. CSS the
 // page can't use is dropped first (lib/archive-css.ts — on news sites that's
-// most of it, fonts especially). Then content images go in document order,
-// then CSS images, then fonts. Whatever doesn't fit is dropped rather than
-// left pointing at the original — the CSP would block it anyway, and a
-// remote image would leak every viewer's IP to the publisher.
+// most of it, fonts especially). Small content images are inlined in
+// document order; large ones, and any that don't fit, are handed back as
+// `assets` for lib/archive.ts to store beside the snapshot and serve from
+// /a/<id>/i/<n> — so a photo-heavy page keeps every picture. Then CSS images,
+// then fonts, inline only. Nothing is left pointing at the original site —
+// the CSP would block it anyway, a remote image would leak every viewer's IP
+// to the publisher, and the original can vanish.
 
 import * as cheerio from 'cheerio';
 import type { Element } from 'domhandler';
@@ -55,6 +58,9 @@ export type FreezeOptions = {
   // Fall back to the Wayback Machine's copy of a free article when the site
   // refuses us. Default true.
   wayback?: boolean;
+  // Hand back images that don't belong inline as separately stored assets
+  // (see FreezeResult.assets). Default true; false drops them instead.
+  externalImages?: boolean;
 };
 
 export type FreezeResult = {
@@ -71,7 +77,18 @@ export type FreezeResult = {
   // a loading screen) rather than the page.
   textChars: number;
   images: number;
+  // Content images kept outside the page. Each <img> using one has
+  // src="broadside-asset:<index>", which storeSnapshot points at the stored
+  // copy (assetSrc).
+  assets: FrozenAsset[];
+  assetBytes: number;
 };
+
+export type FrozenAsset = { bytes: Buffer; mime: string; ext: string };
+
+/** Placeholder src for assets[i] until the snapshot has an id. */
+export const assetSrc = (i: number) => `broadside-asset:${i}`;
+export const ASSET_SRC_RE = /\bsrc="broadside-asset:(\d+)"/g;
 
 /** True when a frozen page has next to nothing a reader could see. */
 export function isEmptyCapture(r: Pick<FreezeResult, 'textChars' | 'images'>): boolean {
@@ -139,7 +156,25 @@ function retryAfterMs(header: string | null | undefined): number | null {
 }
 
 const DEFAULT_MAX_BYTES = 4 * 1024 * 1024;
+// Largest asset inlined into the page itself.
 const MAX_ASSET_BYTES = 800 * 1024;
+// Content images bigger than this are stored beside the page rather than
+// inlined, even with budget to spare: they'd make the page slow to open,
+// and outside it they load lazily.
+const INLINE_IMAGE_BYTES = 150 * 1024;
+// Limits for images stored beside the page: per image, count, and total.
+const MAX_EXTERNAL_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_EXTERNAL_IMAGES = 150;
+const MAX_EXTERNAL_TOTAL = 80 * 1024 * 1024;
+// Raster types only: an SVG served on its own is a document that can run
+// script, so SVGs are inlined (as images, where they can't) or dropped.
+const EXTERNAL_TYPES: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+  'image/avif': 'avif',
+};
 const MAX_CSS_BYTES = 1024 * 1024;
 const CONCURRENCY = 8;
 // Largest srcset candidate we'll pick. Big enough to look sharp in a normal
@@ -389,14 +424,37 @@ export async function freezeHtml(html: string, pageUrl: string, options: FreezeO
     return raw?.startsWith('data:') ? null : resolve(raw);
   });
   await inliner.prefetch(imageUrls.filter((u): u is string => !!u));
+  const assets: FrozenAsset[] = [];
+  const assetIndex = new Map<string, number>(); // the same picture twice is stored once
+  let assetBytes = 0;
+  const externalize = (u: string): number | null => {
+    if (options.externalImages === false) return null;
+    if (assetIndex.has(u)) return assetIndex.get(u)!;
+    const raw = inliner.raw(u);
+    // Stored files are served as what their bytes say, never as labelled.
+    const mime = raw && raw.bytes.length >= 12 ? sniffMime(raw.bytes) : null;
+    const ext = mime && EXTERNAL_TYPES[mime];
+    if (!raw || !mime || !ext || assets.length >= MAX_EXTERNAL_IMAGES || assetBytes + raw.bytes.length > MAX_EXTERNAL_TOTAL) return null;
+    assets.push({ bytes: raw.bytes, mime, ext });
+    assetBytes += raw.bytes.length;
+    assetIndex.set(u, assets.length - 1);
+    return assets.length - 1;
+  };
   contentImages.forEach((el, i) => {
     const u = imageUrls[i];
     if (!u) return;
     const attr = el.name === 'img' ? 'src' : $(el).attr('href') ? 'href' : 'xlink:href';
-    const data = inliner.take(u, maxBytes - used);
+    const big = (inliner.raw(u)?.bytes.length ?? 0) > INLINE_IMAGE_BYTES && el.name === 'img';
+    const data = big ? null : inliner.take(u, maxBytes - used);
     if (data) {
       $(el).attr(attr, data);
       used += data.length;
+      return;
+    }
+    const n = el.name === 'img' ? externalize(u) : null;
+    if (n != null) {
+      $(el).attr('src', assetSrc(n)).attr('loading', 'lazy').attr('decoding', 'async');
+      used += 80;
     } else {
       $(el).removeAttr(attr);
     }
@@ -466,6 +524,8 @@ export async function freezeHtml(html: string, pageUrl: string, options: FreezeO
     via: options.via?.name ?? null,
     textChars,
     images,
+    assets,
+    assetBytes,
   };
 }
 
@@ -653,7 +713,8 @@ function rewriteCssUrls(css: string, base: string, inline: (abs: string) => stri
  *  then hands out data: URIs while the byte budget lasts. Every reference is
  *  budgeted, repeats included, since a data: URI is copied in full each time. */
 class Inliner {
-  private ready = new Map<string, string | null>();
+  private ready = new Map<string, { bytes: Buffer; mime: string } | null>();
+  private dataUris = new Map<string, string>();
   inlined = 0;
   dropped = 0;
 
@@ -671,11 +732,23 @@ class Inliner {
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, todo.length) }, worker));
   }
 
+  /** The fetched file, for storing outside the page. */
+  raw(url: string): { bytes: Buffer; mime: string } | null {
+    return this.ready.get(url) ?? null;
+  }
+
   take(url: string, remaining: number, refs = 1): string | null {
-    const data = this.ready.get(url) ?? null;
-    if (data && data.length * refs <= remaining) {
-      this.inlined++;
-      return data;
+    const asset = this.ready.get(url) ?? null;
+    if (asset && asset.bytes.length <= MAX_ASSET_BYTES) {
+      let data = this.dataUris.get(url);
+      if (!data) {
+        data = `data:${asset.mime};base64,${asset.bytes.toString('base64')}`;
+        this.dataUris.set(url, data);
+      }
+      if (data.length * refs <= remaining) {
+        this.inlined++;
+        return data;
+      }
     }
     this.dropped++;
     return null;
@@ -684,12 +757,12 @@ class Inliner {
   // One retry for failures that are usually momentary (a dropped connection,
   // a timeout, a CDN's 429/5xx) — otherwise one blip loses that image or
   // font from the snapshot for good.
-  private async load(url: string, attempt = 1): Promise<string | null> {
+  private async load(url: string, attempt = 1): Promise<{ bytes: Buffer; mime: string } | null> {
     try {
       const res = await this.fetchBytes(url, {
         headers: { 'User-Agent': UA, Accept: 'image/*,font/*,*/*;q=0.5', Referer: this.referer },
-        maxBytes: MAX_ASSET_BYTES,
-        timeoutMs: 8000,
+        maxBytes: MAX_EXTERNAL_IMAGE_BYTES,
+        timeoutMs: 12000,
       });
       if ((res.status === 429 || res.status >= 500) && attempt < 2 && Date.now() < this.deadline) {
         return this.load(url, attempt + 1);
@@ -697,7 +770,7 @@ class Inliner {
       if (res.status >= 400 || res.truncated || !res.bytes.length) return null;
       const mime = assetMime(res.contentType, url, res.bytes);
       if (!mime) return null;
-      return `data:${mime};base64,${res.bytes.toString('base64')}`;
+      return { bytes: res.bytes, mime };
     } catch {
       return attempt < 2 && Date.now() < this.deadline ? this.load(url, attempt + 1) : null;
     }

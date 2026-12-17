@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import { STATUS_RESET_AFTER_MS } from '@/lib/mod-status';
-import { ARCHIVE_BUCKET } from '@/lib/archive';
+import { ARCHIVE_BUCKET, snapshotPaths } from '@/lib/archive';
 import { purgeExpiredSuspiciousLog } from '@/lib/suspicious-log';
 import { purgeExpiredChatterFlags } from '@/lib/chatter-flags';
 import { STREAM_CONTROL_RETENTION_MS } from '@/lib/stream-control';
@@ -72,7 +72,13 @@ export async function GET(req: NextRequest) {
     .limit(500);
   if (orphanErr) archivesErr = orphanErr.message;
   else if (orphans?.length) {
-    const { error: rmErr } = await sb.storage.from(ARCHIVE_BUCKET).remove(orphans.map((o) => o.storage_path));
+    // Each snapshot is its page plus any pictures stored beside it; Storage
+    // removes at most 1000 objects per call.
+    const paths = (await Promise.all(orphans.map((o) => snapshotPaths(sb, o)))).flat();
+    let rmErr: { message: string } | null = null;
+    for (let i = 0; i < paths.length && !rmErr; i += 1000) {
+      rmErr = (await sb.storage.from(ARCHIVE_BUCKET).remove(paths.slice(i, i + 1000))).error;
+    }
     if (rmErr) archivesErr = rmErr.message;
     else {
       const { error: delErr, count } = await sb

@@ -106,7 +106,7 @@ describe('POST /api/archive/capture', () => {
     answers.streams = [STREAM];
     vi.mocked(freezeHtml).mockResolvedValueOnce({
       html: '<p></p>', title: 'Doc', finalUrl: 'u', bytes: 7, assetsInlined: 0, assetsDropped: 0,
-      recoveredParagraphs: 0, via: null, textChars: 0, images: 0,
+      recoveredParagraphs: 0, via: null, textChars: 0, images: 0, assets: [], assetBytes: 0,
     });
     const res = await post(PAGE);
     expect(res.status).toBe(422);

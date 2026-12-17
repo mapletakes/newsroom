@@ -158,20 +158,50 @@ describe('freezeHtml — inlining', () => {
     expect(out).not.toContain('src=');
   });
 
-  it('drops images that would push the page past its byte budget', async () => {
-    const big = Buffer.alloc(200 * 1024, 1);
+  it('drops images that would push the page past its byte budget when none may be stored outside it', async () => {
+    const img = Buffer.alloc(100 * 1024, 1);
     const fetchBytes = fakeFetch({
-      'https://news.example.com/1.png': ['image/png', big],
-      'https://news.example.com/2.png': ['image/png', big],
+      'https://news.example.com/1.png': ['image/png', img],
+      'https://news.example.com/2.png': ['image/png', img],
     });
-    const { assetsInlined, assetsDropped, bytes } = await freezeHtml(
+    const { assetsInlined, assetsDropped, bytes, assets } = await freezeHtml(
       '<body><img src="/1.png"><img src="/2.png"></body>',
       PAGE,
-      { fetchBytes, capturedAt: at, maxBytes: 350 * 1024 },
+      { fetchBytes, capturedAt: at, maxBytes: 200 * 1024, externalImages: false },
     );
     expect(assetsInlined).toBe(1);
     expect(assetsDropped).toBe(1);
-    expect(bytes).toBeLessThan(350 * 1024);
+    expect(assets).toEqual([]);
+    expect(bytes).toBeLessThan(200 * 1024);
+  });
+
+  it('stores large pictures, and ones over the budget, beside the page instead of dropping them', async () => {
+    // Real PNG/JPEG signatures: stored files must be what their bytes say.
+    const png = (kb: number) => Buffer.concat([Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'), Buffer.alloc(kb * 1024, 1)]);
+    const jpeg = Buffer.concat([Buffer.from('ffd8ffe000104a464946', 'hex'), Buffer.alloc(100 * 1024, 2)]);
+    const fetchBytes = fakeFetch({
+      'https://news.example.com/small.png': ['image/png', png(20)],
+      'https://news.example.com/big.png': ['image/png', png(400)],
+      'https://news.example.com/later.jpg': ['application/octet-stream', jpeg],
+      'https://news.example.com/fake.png': ['image/png', Buffer.from('<html>not an image</html>')],
+    });
+    const r = await freezeHtml(
+      '<body><img src="/small.png"><img src="/big.png"><img src="/later.jpg"><img src="/big.png"><img src="/fake.png"></body>',
+      PAGE,
+      { fetchBytes, capturedAt: at, maxBytes: 100 * 1024 },
+    );
+    expect(r.assets.map((a) => [a.mime, a.ext])).toEqual([
+      ['image/png', 'png'],
+      ['image/jpeg', 'jpg'],
+    ]);
+    expect(r.assetBytes).toBe(r.assets[0].bytes.length + r.assets[1].bytes.length);
+    const srcs = [...r.html.matchAll(/<img[^>]*>/g)].map((m) => /src="([^"]*)"/.exec(m[0])?.[1] ?? null);
+    expect(srcs[0]).toMatch(/^data:image\/png;base64,/); // small: inline
+    expect(srcs.slice(1, 4)).toEqual(['broadside-asset:0', 'broadside-asset:1', 'broadside-asset:0']); // big (once), over budget
+    // Bytes that aren't really an image are never stored as a file (the
+    // assets list above has only the two real pictures).
+    expect(srcs[4]).not.toMatch(/^broadside-asset:/);
+    expect(r.html).toContain('loading="lazy"');
   });
 });
 

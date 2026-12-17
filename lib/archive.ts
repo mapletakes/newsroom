@@ -12,7 +12,7 @@
 
 import crypto from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { freezePage, isEmptyCapture, SiteRefusedError, type FreezeResult } from './archive-freeze';
+import { ASSET_SRC_RE, freezePage, isEmptyCapture, SiteRefusedError, type FreezeResult } from './archive-freeze';
 
 const BASE = 'https://archive.today';
 const UA =
@@ -69,8 +69,21 @@ export function archiveSlug(length = 10): string {
 
 export const ARCHIVE_SLUG_RE = /^[A-Za-z0-9]{6,20}$/;
 
-/** Stores a frozen page and returns its public /a/<id> link. Throws if
- *  storage fails, leaving nothing half-written behind. */
+// A snapshot's pictures that don't fit inside its page are stored under
+// <id>/i/<n>.<ext> and served by app/a/[id]/i/[file]/route.ts.
+export const ARCHIVE_ASSET_RE = /^\d{1,4}\.(jpg|png|gif|webp|avif)$/;
+const assetPath = (id: string, file: string) => `${id}/i/${file}`;
+
+/** Every Storage object belonging to a snapshot: its page and its stored
+ *  pictures. */
+export async function snapshotPaths(sb: SupabaseClient, row: { id: string; storage_path: string }): Promise<string[]> {
+  const { data } = await sb.storage.from(ARCHIVE_BUCKET).list(`${row.id}/i`, { limit: 1000 });
+  return [row.storage_path, ...(data ?? []).map((f) => assetPath(row.id, f.name))];
+}
+
+/** Stores a frozen page, and the pictures kept outside it, and returns its
+ *  public /a/<id> link. Throws if storage fails, leaving nothing
+ *  half-written behind. */
 export async function storeSnapshot(
   sb: SupabaseClient,
   frozen: FreezeResult,
@@ -78,10 +91,47 @@ export async function storeSnapshot(
 ): Promise<string> {
   const id = archiveSlug();
   const path = `${id}.html`;
-  const { error: upErr } = await sb.storage
-    .from(ARCHIVE_BUCKET)
-    .upload(path, Buffer.from(frozen.html, 'utf8'), { contentType: 'text/html; charset=utf-8', upsert: false });
-  if (upErr) throw new Error(`storage upload failed: ${upErr.message}`);
+  const bucket = sb.storage.from(ARCHIVE_BUCKET);
+  const assets = frozen.assets ?? [];
+  const files = assets.map((a, i) => `${i}.${a.ext}`);
+  const uploaded: string[] = [];
+  const undo = () => (uploaded.length ? bucket.remove(uploaded) : Promise.resolve());
+
+  // Pictures first, a few at a time, so the page never points at one that
+  // isn't there.
+  let next = 0;
+  let failure: string | null = null;
+  const worker = async () => {
+    while (next < assets.length && !failure) {
+      const i = next++;
+      const p = assetPath(id, files[i]);
+      const { error } = await bucket.upload(p, assets[i].bytes, {
+        contentType: assets[i].mime,
+        cacheControl: '31536000',
+        upsert: false,
+      });
+      if (error) failure = error.message;
+      else uploaded.push(p);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(6, assets.length) }, worker));
+  if (failure) {
+    await undo();
+    throw new Error(`storage upload failed: ${failure}`);
+  }
+
+  const html = frozen.html.replace(ASSET_SRC_RE, (whole, n: string) =>
+    files[Number(n)] ? `src="/a/${id}/i/${files[Number(n)]}"` : 'src=""',
+  );
+  const { error: upErr } = await bucket.upload(path, Buffer.from(html, 'utf8'), {
+    contentType: 'text/html; charset=utf-8',
+    upsert: false,
+  });
+  if (upErr) {
+    await undo();
+    throw new Error(`storage upload failed: ${upErr.message}`);
+  }
+  uploaded.push(path);
   const { error: rowErr } = await sb.from('archives').insert({
     id,
     submission_id: input.submissionId,
@@ -91,10 +141,10 @@ export async function storeSnapshot(
     title: frozen.title,
     method: input.method,
     storage_path: path,
-    bytes: frozen.bytes,
+    bytes: Buffer.byteLength(html, 'utf8') + (frozen.assetBytes ?? 0),
   });
   if (rowErr) {
-    await sb.storage.from(ARCHIVE_BUCKET).remove([path]);
+    await undo();
     throw new Error(`archives insert failed: ${rowErr.message}`);
   }
   return `${input.appUrl.replace(/\/+$/, '')}/a/${id}`;
@@ -183,7 +233,7 @@ export async function deleteArchive(sb: SupabaseClient, link: string, streamId: 
     .eq('stream_id', streamId)
     .maybeSingle();
   if (!row) return;
-  const { error: rmErr } = await sb.storage.from(ARCHIVE_BUCKET).remove([row.storage_path]);
+  const { error: rmErr } = await sb.storage.from(ARCHIVE_BUCKET).remove(await snapshotPaths(sb, row));
   if (rmErr) throw new Error(`storage remove failed: ${rmErr.message}`);
   const { error: delErr } = await sb.from('archives').delete().eq('id', row.id);
   if (delErr) throw new Error(`archives delete failed: ${delErr.message}`);

@@ -32,10 +32,22 @@ const securityHeaders = [
 //    inline handlers and javascript: links stay dead;
 //  - `default-src 'none'` with data: only for images, fonts and media: the
 //    page can't load anything from the network (no tracking pixels, nothing
-//    that leaks the viewer's IP to the original site);
+//    that leaks the viewer's IP to the original site). Images may also come
+//    from 'self': the snapshot's own pictures, stored beside it and served
+//    from /a/<id>/i/<n>;
 //  - popups may escape the sandbox so target=_blank links still open.
 // This has to live here rather than in the route: config headers override a
 // route handler's own headers of the same name.
+// 'self' in a sandboxed (opaque-origin) document means the URL's origin in
+// current browsers; the app's own address is listed too for any that don't.
+const appOrigin = (() => {
+  try {
+    return new URL(process.env.NEXT_PUBLIC_APP_URL || '').origin;
+  } catch {
+    return '';
+  }
+})();
+
 const snapshotHeaders = [
   {
     key: 'Content-Security-Policy',
@@ -43,7 +55,7 @@ const snapshotHeaders = [
       'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation',
       "default-src 'none'",
       `script-src ${READER_SCRIPT_HASH}`,
-      'img-src data:',
+      `img-src data: 'self'${appOrigin ? ' ' + appOrigin : ''}`,
       'font-src data:',
       'media-src data:',
       "style-src 'unsafe-inline'",
@@ -52,6 +64,15 @@ const snapshotHeaders = [
       "frame-ancestors 'none'",
     ].join('; '),
   },
+  { key: 'Referrer-Policy', value: 'no-referrer' },
+  { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+];
+
+// Pictures stored beside a snapshot (/a/<id>/i/<n>). Only raster images are
+// stored, but if one were ever opened as a document it gets the same
+// lockdown, with nothing allowed to run or load.
+const snapshotAssetHeaders = [
+  { key: 'Content-Security-Policy', value: "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; frame-ancestors 'none'" },
   { key: 'Referrer-Policy', value: 'no-referrer' },
   { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
 ];
@@ -78,6 +99,7 @@ const nextConfig = {
     return [
       { source: '/:path*', headers: securityHeaders },
       { source: '/a/:id', headers: snapshotHeaders },
+      { source: '/a/:id/i/:file', headers: snapshotAssetHeaders },
       { source: '/sl/:token', headers: sharedLogHeaders },
     ];
   },
