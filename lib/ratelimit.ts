@@ -35,7 +35,7 @@ export function hashKey(raw: string): string {
   return crypto.createHash('sha256').update(raw).digest('hex').slice(0, 32);
 }
 
-type Kind = 'write' | 'read' | 'poll' | 'question' | 'raffle' | 'flag' | 'control' | 'raids' | 'auth-email' | 'auth-ip';
+type Kind = 'write' | 'read' | 'poll' | 'question' | 'raffle' | 'flag' | 'control' | 'raids' | 'subathon' | 'auth-email' | 'auth-ip';
 
 let writeLimiter: Ratelimit | undefined;
 let readLimiter: Ratelimit | undefined;
@@ -45,6 +45,7 @@ let raffleLimiter: Ratelimit | undefined;
 let flagLimiter: Ratelimit | undefined;
 let controlLimiter: Ratelimit | undefined;
 let raidsLimiter: Ratelimit | undefined;
+let subathonLimiter: Ratelimit | undefined;
 let authEmailLimiter: Ratelimit | undefined;
 let authIpLimiter: Ratelimit | undefined;
 
@@ -130,6 +131,17 @@ function limiterFor(kind: Kind): Ratelimit | null {
       redis: r,
       limiter: Ratelimit.slidingWindow(60, '1 m'),
       prefix: 'rl:raids',
+    }));
+  }
+  if (kind === 'subathon') {
+    // Subathon overlay reads and sub reports, per overlay link. One link can be
+    // open in several OBS setups at once, each refetching at most every 2s and
+    // reporting at most every second while subs pour in. A refused report is
+    // kept and resent, so this delays a count rather than losing it.
+    return (subathonLimiter ??= new Ratelimit({
+      redis: r,
+      limiter: Ratelimit.slidingWindow(400, '1 m'),
+      prefix: 'rl:subathon',
     }));
   }
   if (kind === 'raffle') {

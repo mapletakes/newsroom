@@ -75,6 +75,7 @@ export function DeckView({
   raffleEnabled = false,
   suspiciousLogEnabled = false,
   raidsEnabled = false,
+  subathonEnabled = false,
   streamControlEnabled = false,
   discordWebhookConfigured = false,
   markerOnOpen = false,
@@ -96,6 +97,8 @@ export function DeckView({
   raffleEnabled?: boolean;
   suspiciousLogEnabled?: boolean;
   raidsEnabled?: boolean;
+  /** Show the Subathon link: the module is on and this is the streamer. */
+  subathonEnabled?: boolean;
   /** Show the Stream Control link: the module is on and this person may use
    *  the panel. The Relay link is the streamer's alone (never curateOnly). */
   streamControlEnabled?: boolean;
@@ -1267,6 +1270,7 @@ export function DeckView({
         raffleEnabled={raffleEnabled}
         suspiciousLogEnabled={suspiciousLogEnabled}
         raidsEnabled={raidsEnabled}
+        subathonEnabled={subathonEnabled}
         streamControlEnabled={streamControlEnabled}
         discordWebhookConfigured={discordWebhookConfigured}
         onSelect={activateItem}
@@ -1328,6 +1332,11 @@ export function DeckView({
             {raidsEnabled && (
               <Link href="/raids" className="underline hover:text-rust">
                 Raids
+              </Link>
+            )}
+            {subathonEnabled && (
+              <Link href="/subathon" className="underline hover:text-rust">
+                Subathon
               </Link>
             )}
             {streamControlEnabled && (

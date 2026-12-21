@@ -97,3 +97,10 @@ export function broadcastStreamControlCommand(streamId: string): Promise<void> {
 export function broadcastRaidsChange(streamId: string): Promise<void> {
   return broadcastChange(`raids:${streamId}`, streamId);
 }
+
+/** Pings `subathon:${eventId}` — the counter overlays and the control page
+ *  refetch the totals. Keyed by event, not stream: the overlay is also open on
+ *  other streamers' PCs, which have no business knowing our stream id. */
+export function broadcastSubathonChange(eventId: string): Promise<void> {
+  return broadcastChange(`subathon:${eventId}`, eventId);
+}

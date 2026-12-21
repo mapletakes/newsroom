@@ -16,7 +16,7 @@ export default async function DeckPage() {
   const sb = supabaseAdmin();
   const { data: stream } = await sb
     .from('streams')
-    .select('approved, twitch_user_id, questions_enabled, questions_open, mod_status_enabled, raffle_enabled, suspicious_log_enabled, raids_enabled, stream_control_enabled, discord_webhook_url, marker_on_open')
+    .select('approved, twitch_user_id, questions_enabled, questions_open, mod_status_enabled, raffle_enabled, suspicious_log_enabled, raids_enabled, stream_control_enabled, subathon_enabled, discord_webhook_url, marker_on_open')
     .eq('id', session.streamId)
     .maybeSingle();
   if (stream?.approved === false) redirect('/blocked');
@@ -57,6 +57,7 @@ export default async function DeckPage() {
         raffleEnabled={chatEnabled && stream?.raffle_enabled === true}
         suspiciousLogEnabled={chatEnabled && stream?.suspicious_log_enabled === true}
         raidsEnabled={chatEnabled && stream?.raids_enabled === true}
+        subathonEnabled={chatEnabled && !curateOnly && stream?.subathon_enabled === true}
         streamControlEnabled={!!control && hasAnyControl(control)}
         discordWebhookConfigured={!!stream?.discord_webhook_url}
         markerOnOpen={chatEnabled && !curateOnly && stream?.marker_on_open === true}
