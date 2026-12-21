@@ -63,7 +63,7 @@ beforeEach(() => {
   state.enabled = true;
   state.session = { streamId: 's1', role: 'streamer', displayName: 'Me' };
   state.event = {
-    id: 'e1', stream_id: 's1', title: 'T', goal: null, started_at: new Date(START).toISOString(), ended_at: null,
+    id: 'e1', stream_id: 's1', title: 'T', goals: [], started_at: new Date(START).toISOString(), ended_at: null,
     count_key: 'COUNT', view_key: 'VIEW', created_at: new Date(START).toISOString(),
   };
 });
@@ -117,9 +117,19 @@ describe('report', () => {
 });
 
 describe('controls', () => {
+  it('saves goals in order, and refuses broken ones', async () => {
+    const goals = [{ label: ' Late ', total: 200 }, { label: 'Early', total: '50' }];
+    expect((await PATCH(req('PATCH', { goals }))).status).toBe(200);
+    const update = (state.calls as Call[]).find((c) => c.method === 'update');
+    expect(update?.args[0]).toEqual({ goals: [{ label: 'Early', total: 50 }, { label: 'Late', total: 200 }] });
+    const bad = await PATCH(req('PATCH', { goals: [{ label: '', total: 5 }] }));
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toMatchObject({ error: 'bad-goals' });
+  });
+
   it('refuses bad input and names an unknown channel', async () => {
     expect((await POST(req('POST', { title: '', channels: ['a'] }))).status).toBe(400);
-    expect((await POST(req('POST', { title: 'T', goal: -1, channels: ['a'] }))).status).toBe(400);
+    expect((await POST(req('POST', { title: 'T', goals: [{ label: 'A', total: -1 }], channels: ['a'] }))).status).toBe(400);
     const r = await POST(req('POST', { title: 'T', channels: ['ghost'] }));
     expect(r.status).toBe(404);
     expect(await r.json()).toMatchObject({ error: 'no-such-user', detail: 'ghost' });

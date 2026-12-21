@@ -14,6 +14,7 @@ import {
   type SubathonChannel,
   type SubathonEntry,
   type SubathonEvent,
+  type SubathonGoal,
   type SubathonOverlayState,
   type SubathonState,
 } from './subathon-shared';
@@ -42,13 +43,13 @@ const PAST_LIMIT = 20;
 /** Leeway for Twitch's clock running ahead of ours. */
 const CLOCK_SKEW_MS = 60_000;
 
-const EVENT_COLUMNS = 'id, stream_id, title, goal, started_at, ended_at, count_key, view_key, created_at';
+const EVENT_COLUMNS = 'id, stream_id, title, goals, started_at, ended_at, count_key, view_key, created_at';
 
 type EventRow = {
   id: string;
   stream_id: string;
   title: string;
-  goal: number | null;
+  goals: SubathonGoal[];
   started_at: string | null;
   ended_at: string | null;
   count_key: string;
@@ -151,7 +152,7 @@ export async function getSubathonState(sb: Sb, streamId: string): Promise<Subath
   const event: SubathonEvent = {
     id: current.id,
     title: current.title,
-    goal: current.goal,
+    goals: current.goals,
     status: subathonStatus(current),
     startedAt: current.started_at,
     endedAt: current.ended_at,
@@ -207,7 +208,7 @@ export async function getOverlayState(sb: Sb, token: string): Promise<SubathonOv
   return {
     eventId: event.id,
     title: event.title,
-    goal: event.goal,
+    goals: event.goals,
     status: subathonStatus(event),
     total: totals.total,
     channels: channels.map((c) => toChannel(c, totals.byChannel)),
@@ -307,12 +308,12 @@ const channelRow = (eventId: string, u: TwitchUser) => ({
 export async function createEvent(
   sb: Sb,
   streamId: string,
-  input: { title: string; goal: number | null; logins: string[] },
+  input: { title: string; goals: SubathonGoal[]; logins: string[] },
 ): Promise<string> {
   const users = await Promise.all([...new Set(input.logins)].map(lookupChannel));
   const { data, error } = await sb
     .from('subathon_events')
-    .insert({ stream_id: streamId, title: input.title, goal: input.goal, count_key: newKey(), view_key: newKey() })
+    .insert({ stream_id: streamId, title: input.title, goals: input.goals, count_key: newKey(), view_key: newKey() })
     .select('id')
     .single();
   if (error) {
@@ -330,14 +331,14 @@ export async function createEvent(
   return data.id;
 }
 
-export type EventChange = { action?: 'start' | 'stop' | 'reopen'; title?: string; goal?: number | null };
+export type EventChange = { action?: 'start' | 'stop' | 'reopen'; title?: string; goals?: SubathonGoal[] };
 
 export async function updateEvent(sb: Sb, streamId: string, change: EventChange): Promise<string> {
   const event = await requireCurrent(sb, streamId);
   const now = new Date().toISOString();
   const patch: Record<string, unknown> = {};
   if (change.title !== undefined) patch.title = change.title;
-  if (change.goal !== undefined) patch.goal = change.goal;
+  if (change.goals !== undefined) patch.goals = change.goals;
 
   const status = subathonStatus(event);
   if (change.action === 'start') {

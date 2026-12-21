@@ -7,7 +7,7 @@ vi.mock('@/lib/use-subathon-reader', () => ({ useSubathonReader: reader }));
 import { SubathonOverlay } from './SubathonOverlay';
 
 const STATE = {
-  eventId: 'e1', title: 'Charity stream', goal: 2000, status: 'live', total: 1234, theme: null, canCount: false,
+  eventId: 'e1', title: 'Charity stream', goals: [{ label: 'Karaoke', total: 1000 }, { label: 'Hot wings', total: 1500 }], status: 'live', total: 1234, theme: null, canCount: false,
   channels: [{ id: '1', login: 'one', displayName: 'One', total: 1000 }, { id: '2', login: 'two', displayName: 'Two', total: 234 }],
 };
 const answer = (body: unknown, status = 200) =>
@@ -20,12 +20,14 @@ afterEach(() => {
 });
 
 describe('SubathonOverlay', () => {
-  it('shows the total, goal and split, and does not count on a shared link', async () => {
+  it('shows the total, goals and split, and does not count on a shared link', async () => {
     answer(STATE);
     render(<SubathonOverlay token="t" showSplit />);
     expect(await screen.findByText('1,234')).toBeTruthy();
-    expect(screen.getByText('/ 2,000 subs')).toBeTruthy();
-    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('62');
+    expect(screen.getByText('/ 1,500 subs')).toBeTruthy();
+    expect(screen.getAllByRole('progressbar').map((b) => b.getAttribute('aria-valuenow'))).toEqual(['100', '46']);
+    expect(screen.getByText('Hot wings')).toBeTruthy();
+    expect(screen.getAllByLabelText('Reached')).toHaveLength(1);
     expect(screen.getByText('Two')).toBeTruthy();
     expect(reader).toHaveBeenLastCalledWith(null);
   });

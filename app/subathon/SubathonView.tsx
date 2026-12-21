@@ -11,11 +11,17 @@ import { Input, Textarea } from '@/components/ui/input';
 import { queryKeys } from '@/lib/query-keys';
 import {
   MAX_ADJUSTMENT,
+  cleanGoals,
   MAX_GOAL,
+  MAX_GOAL_LABEL_CHARS,
+  MAX_GOALS,
   MAX_TITLE_CHARS,
+  nextGoal,
+  overlayCardWidth,
   type PastSubathon,
   type SubathonEntry,
   type SubathonEvent,
+  type SubathonGoal,
 } from '@/lib/subathon-shared';
 import { useRealtimeChannel } from '@/lib/use-realtime-channel';
 import { useSubathonReader } from '@/lib/use-subathon-reader';
@@ -101,13 +107,14 @@ export function SubathonView({ channel }: { channel: string | null }) {
 
 function NewEvent({ defaultChannel, busy, run }: { defaultChannel: string | null; busy: boolean; run: Run }) {
   const [title, setTitle] = useState('');
-  const [goal, setGoal] = useState('');
+  const [goals, setGoals] = useState<GoalRow[]>([]);
   const [channels, setChannels] = useState(defaultChannel ?? '');
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const list = channels.split(/[\s,]+/).filter(Boolean);
-    await run(() => api.createEvent({ title, goal: goal ? Number(goal) : null, channels: list }));
+    const wanted = readGoals(goals);
+    if (wanted) await run(() => api.createEvent({ title, goals: wanted, channels: list }));
   };
 
   return (
@@ -139,17 +146,10 @@ function NewEvent({ defaultChannel, busy, run }: { defaultChannel: string | null
           className="w-full"
         />
       </label>
-      <label className="block">
-        <span className="block font-mono text-xs mb-1">Goal (optional)</span>
-        <Input
-          type="number"
-          min={1}
-          max={MAX_GOAL}
-          value={goal}
-          onChange={(e) => setGoal(e.target.value)}
-          className="w-40"
-        />
-      </label>
+      <div>
+        <p className="font-mono text-xs mb-1">Goals (optional), in total subs</p>
+        <GoalFields rows={goals} onChange={setGoals} />
+      </div>
       <Button type="submit" disabled={busy}>
         Create event
       </Button>
@@ -173,6 +173,7 @@ function CurrentEvent({
 }) {
   const { confirm, confirmDialog } = useConfirm();
   const open = event.status !== 'ended';
+  const goal = nextGoal(event.goals, event.total);
   // This page being in a chat is as good as the server having heard so.
   const isRead = (id: string, beingRead: boolean) => (joined.includes(id) && reporting) || beingRead;
   const unread = event.channels.filter((c) => !isRead(c.id, c.beingRead));
@@ -209,7 +210,7 @@ function CurrentEvent({
         <p className="my-3">
           <span className="font-display text-6xl font-black tabular-nums">{count(event.total)}</span>{' '}
           <span className="font-mono text-sm text-ink/60">
-            {event.goal ? `of ${count(event.goal)} subs` : 'subs'}
+            {goal ? `of ${count(goal.total)} subs · ${goal.label}` : 'subs'}
           </span>
         </p>
         <div className="flex flex-wrap gap-2">
@@ -278,7 +279,7 @@ function CurrentEvent({
 
       <Links event={event} />
       <Adjust event={event} busy={busy} run={run} />
-      <Goal event={event} busy={busy} run={run} />
+      <Goals event={event} busy={busy} run={run} />
       <Recent event={event} />
       {confirmDialog}
     </div>
@@ -314,13 +315,17 @@ function Links({ event }: { event: SubathonEvent }) {
   const [split, setSplit] = useState(true);
   const origin = typeof window === 'undefined' ? '' : window.location.origin;
   // The card grows by a 26px line per channel; this leaves it a little room.
-  const height = split && event.channels.length > 1 ? 160 + event.channels.length * 26 : 150;
+  // Goals add their totals and up to three lines of label.
+  const height =
+    (split && event.channels.length > 1 ? 160 + event.channels.length * 26 : 150) +
+    (event.goals.length > 0 ? 80 : 0);
+  const width = overlayCardWidth(event.goals.length) + 20;
   const url = (key: string) => `${origin}/subathon/overlay?token=${key}${split ? '' : '&split=0'}`;
   return (
     <section>
       <h2 className={heading}>Overlay links</h2>
       <p className="text-sm text-ink/70 leading-relaxed mb-3">
-        Add as a Browser Source in OBS, about 500×{height}. Turn off “Shutdown source when
+        Add as a Browser Source in OBS, about {width}×{height}. Turn off “Shutdown source when
         not visible” on yours so it keeps counting in every scene. Links are new for each event.
       </p>
       <label className="flex items-center gap-2 mb-3 cursor-pointer text-sm">
@@ -411,31 +416,89 @@ function Adjust({ event, busy, run }: { event: SubathonEvent; busy: boolean; run
   );
 }
 
-function Goal({ event, busy, run }: { event: SubathonEvent; busy: boolean; run: Run }) {
-  const [goal, setGoal] = useState(event.goal ? String(event.goal) : '');
+type GoalRow = { key: number; label: string; total: string };
+
+let goalKey = 0;
+const goalRow = (label = '', total = ''): GoalRow => ({ key: goalKey++, label, total });
+const goalRows = (goals: SubathonGoal[]) => goals.map((g) => goalRow(g.label, String(g.total)));
+
+/** The typed goals, skipping blank rows, or null after saying what's wrong. */
+function readGoals(rows: GoalRow[]): SubathonGoal[] | null {
+  const goals = cleanGoals(rows.filter((r) => r.label.trim() || r.total));
+  if (!goals) toast.error(api.BAD_GOALS);
+  return goals;
+}
+
+function GoalFields({ rows, onChange }: { rows: GoalRow[]; onChange: (rows: GoalRow[]) => void }) {
+  const edit = (key: number, patch: Partial<GoalRow>) =>
+    onChange(rows.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  return (
+    <div className="space-y-2">
+      {rows.map((r, i) => (
+        <div key={r.key} className="flex gap-2 items-center">
+          <Input
+            value={r.label}
+            onChange={(e) => edit(r.key, { label: e.target.value })}
+            maxLength={MAX_GOAL_LABEL_CHARS}
+            placeholder="Label"
+            aria-label={`Goal ${i + 1} label`}
+            className="flex-1 min-w-0"
+          />
+          <Input
+            type="number"
+            min={1}
+            max={MAX_GOAL}
+            value={r.total}
+            onChange={(e) => edit(r.key, { total: e.target.value })}
+            placeholder="Subs"
+            aria-label={`Goal ${i + 1} subs`}
+            className="w-28"
+          />
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            onClick={() => onChange(rows.filter((x) => x.key !== r.key))}
+            aria-label={`Remove goal ${i + 1}`}
+          >
+            Remove
+          </Button>
+        </div>
+      ))}
+      {rows.length < MAX_GOALS && (
+        <Button type="button" variant="outline" size="sm" onClick={() => onChange([...rows, goalRow()])}>
+          Add goal
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function Goals({ event, busy, run }: { event: SubathonEvent; busy: boolean; run: Run }) {
+  const [rows, setRows] = useState(() => goalRows(event.goals));
+  const text = (list: GoalRow[]) => JSON.stringify(list.map((r) => [r.label, r.total]));
+  const unsaved = text(rows) !== text(goalRows(event.goals));
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const goals = readGoals(rows);
+    // Back in order, as the overlay shows them.
+    if (goals && (await run(() => api.updateEvent({ goals })))) setRows(goalRows(goals));
+  };
   return (
     <section>
-      <h2 className={heading}>Goal</h2>
-      <form
-        className="flex gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void run(() => api.updateEvent({ goal: goal ? Number(goal) : null }));
-        }}
-      >
-        <Input
-          type="number"
-          min={1}
-          max={MAX_GOAL}
-          value={goal}
-          onChange={(e) => setGoal(e.target.value)}
-          placeholder="None"
-          aria-label="Goal"
-          className="w-40"
-        />
-        <Button type="submit" size="sm" variant="outline" disabled={busy}>
-          Save goal
-        </Button>
+      <h2 className={heading}>Goals</h2>
+      <p className="text-sm text-ink/70 leading-relaxed mb-3">
+        Each goal is a stop along the overlay’s bar, in order of subs. Totals count from the start of the
+        event.
+      </p>
+      <form onSubmit={save} className="space-y-3">
+        <GoalFields rows={rows} onChange={setRows} />
+        <div className="flex items-center gap-3">
+          <Button type="submit" size="sm" disabled={busy}>
+            Save goals
+          </Button>
+          {unsaved && <span className="text-sm text-rust">Not saved yet</span>}
+        </div>
       </form>
     </section>
   );

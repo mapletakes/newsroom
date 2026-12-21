@@ -6,9 +6,9 @@ export const metadata = {
 };
 export const dynamic = 'force-dynamic';
 
-// OBS browser source for the combined sub count, 500px wide. The control
-// page suggests a height: it grows with the per-channel lines, which split=0
-// hides. The token decides whether this copy also reads chat and counts, or
+// OBS browser source for the combined sub count, 500px wide or more
+// with many goals. The control page suggests a size: the height grows with the
+// per-channel lines, which split=0 hides. The token decides whether this copy also reads chat and counts, or
 // only displays.
 export default async function SubathonOverlayPage({
   searchParams,

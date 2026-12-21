@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import type { SubathonOverlayState } from '@/lib/subathon-shared';
+import { goalProgress, nextGoal, overlayCardWidth, type SubathonOverlayState } from '@/lib/subathon-shared';
 import { DEFAULT_OVERLAY_THEME, overlayCssVars, overlayFontFamilies } from '@/lib/theme';
 import { useGoogleFonts } from '@/lib/use-google-fonts';
 import { useRealtimeChannel } from '@/lib/use-realtime-channel';
@@ -66,18 +66,20 @@ export function SubathonOverlay({ token, showSplit }: { token: string; showSplit
   }
   if (!state) return null;
 
-  const progress = state.goal ? Math.min(100, Math.max(0, (state.total / state.goal) * 100)) : null;
+  const next = nextGoal(state.goals, state.total);
+  const progress = goalProgress(state.goals, state.total);
 
   return (
     <div
       style={{
         ...vars,
+        maxWidth: overlayCardWidth(state.goals.length),
         background: 'var(--ov-cardBg)',
         color: 'var(--ov-cardText)',
         borderColor: 'var(--ov-border)',
         boxShadow: theme.flat ? undefined : '4px 4px 0 var(--ov-border)',
       }}
-      className="m-2 border-2 px-5 py-3 max-w-[480px]"
+      className="m-2 border-2 px-5 py-3"
     >
       <div className="ov-mono text-[14px] uppercase tracking-widest font-bold truncate" style={{ color: 'var(--ov-accent)' }}>
         {state.title}
@@ -85,24 +87,42 @@ export function SubathonOverlay({ token, showSplit }: { token: string; showSplit
       <div className="flex items-baseline gap-3">
         <span className="ov-display text-[64px] font-black leading-none tabular-nums">{count(state.total)}</span>
         <span className="ov-mono text-[18px] uppercase tracking-widest opacity-70">
-          {state.goal ? `/ ${count(state.goal)} subs` : state.total === 1 ? 'sub' : 'subs'}
+          {next ? `/ ${count(next.total)} subs` : state.total === 1 ? 'sub' : 'subs'}
         </span>
       </div>
-      {progress !== null && (
-        <div
-          role="progressbar"
-          aria-valuenow={Math.round(progress)}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-label="Progress to goal"
-          className="h-3 mt-2 border"
-          style={{ borderColor: 'var(--ov-border)' }}
-        >
-          <div
-            className="h-full transition-[width] duration-700"
-            style={{ width: `${progress}%`, background: 'var(--ov-accent)' }}
-          />
-        </div>
+      {state.goals.length > 0 && (
+        // Equal stretches rather than to scale: close goals keep room for
+        // their labels.
+        <ol className="flex mt-2" aria-label="Goals">
+          {state.goals.map((g, i) => {
+            const reached = state.total >= g.total;
+            return (
+              <li key={g.total} className="flex-1 min-w-0">
+                <div
+                  role="progressbar"
+                  aria-valuenow={Math.floor(progress[i])}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-label={`Progress to ${g.label}`}
+                  className={`h-3 border ${i > 0 ? 'border-l-0' : ''}`}
+                  style={{ borderColor: 'var(--ov-border)' }}
+                >
+                  <div
+                    className="h-full transition-[width] duration-700"
+                    style={{ width: `${progress[i]}%`, background: 'var(--ov-accent)' }}
+                  />
+                </div>
+                <div className={`ov-mono pl-2 pt-1 text-right leading-tight ${g === next ? '' : 'opacity-70'}`}>
+                  <div className="text-[15px] font-bold tabular-nums">
+                    {reached && <span aria-label="Reached">✓ </span>}
+                    {count(g.total)}
+                  </div>
+                  <div className="text-[13px] break-words">{g.label}</div>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
       )}
       {showSplit && state.channels.length > 1 && (
         <ul className="mt-3 space-y-0.5">

@@ -9,6 +9,9 @@ export const MAX_SUBATHON_CHANNELS = 20;
 export const MAX_REPORT_SUBS = 200;
 export const MAX_ADJUSTMENT = 100_000;
 export const MAX_GOAL = 1_000_000;
+/** As many labels as fit side by side under the overlay's bar. */
+export const MAX_GOALS = 10;
+export const MAX_GOAL_LABEL_CHARS = 30;
 export const MAX_TITLE_CHARS = 80;
 /** Far above any real gift bomb: only stops a forged report. */
 export const MAX_GIFT_BOMB = 10_000;
@@ -43,13 +46,50 @@ export function subathonStatus(e: { started_at: string | null; ended_at: string 
   return e.started_at ? 'live' : 'ready';
 }
 
+// ── Goals ──────────────────────────────────────────────────────
+
+/** An event's goals are kept sorted by total, no two the same. */
+export type SubathonGoal = { label: string; total: number };
+
+/** Goals as typed or sent, tidied and sorted; null if any isn't valid. */
+export function cleanGoals(raw: unknown): SubathonGoal[] | null {
+  if (!Array.isArray(raw) || raw.length > MAX_GOALS) return null;
+  const goals: SubathonGoal[] = [];
+  for (const g of raw) {
+    const label = typeof g?.label === 'string' ? g.label.trim() : '';
+    const total = Number(g?.total);
+    if (!label || label.length > MAX_GOAL_LABEL_CHARS) return null;
+    if (!Number.isInteger(total) || total < 1 || total > MAX_GOAL) return null;
+    goals.push({ label, total });
+  }
+  if (new Set(goals.map((g) => g.total)).size !== goals.length) return null;
+  return goals.sort((a, b) => a.total - b.total);
+}
+
+/** The first goal not reached yet, or the last one once they all are. */
+export function nextGoal(goals: SubathonGoal[], total: number): SubathonGoal | null {
+  return goals.find((g) => total < g.total) ?? goals.at(-1) ?? null;
+}
+
+/** How full each goal's stretch of the bar is, 0 to 100: a stretch runs from
+ *  the goal before it. */
+export function goalProgress(goals: SubathonGoal[], total: number): number[] {
+  return goals.map((g, i) => {
+    const from = i > 0 ? goals[i - 1].total : 0;
+    return Math.min(100, Math.max(0, ((total - from) / (g.total - from)) * 100));
+  });
+}
+
+/** Widens the overlay's card so every goal has room for its label. */
+export const overlayCardWidth = (goals: number) => Math.max(480, goals * 120);
+
 export type SubathonChannel = { id: string; login: string; displayName: string; total: number };
 
 /** What an overlay link returns. */
 export type SubathonOverlayState = {
   eventId: string;
   title: string;
-  goal: number | null;
+  goals: SubathonGoal[];
   status: SubathonStatus;
   total: number;
   channels: SubathonChannel[];
@@ -72,7 +112,7 @@ export type SubathonEntry = {
 export type SubathonEvent = {
   id: string;
   title: string;
-  goal: number | null;
+  goals: SubathonGoal[];
   status: SubathonStatus;
   startedAt: string | null;
   endedAt: string | null;

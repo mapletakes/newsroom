@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanReportedSub, parseChatLine, parseSub, subathonStatus } from './subathon-shared';
+import { cleanGoals, cleanReportedSub, goalProgress, nextGoal, parseChatLine, parseSub, subathonStatus } from './subathon-shared';
 
 const notice = (tags: Record<string, string>) =>
   parseChatLine(
@@ -68,4 +68,39 @@ it('subathonStatus', () => {
   expect(subathonStatus({ started_at: null, ended_at: null })).toBe('ready');
   expect(subathonStatus({ started_at: 'x', ended_at: null })).toBe('live');
   expect(subathonStatus({ started_at: 'x', ended_at: 'y' })).toBe('ended');
+});
+
+describe('goals', () => {
+  it('sorts and tidies, and refuses duplicates, blanks and bad totals', () => {
+    expect(cleanGoals([{ label: 'B', total: '200' }, { label: ' A ', total: 50 }])).toEqual([
+      { label: 'A', total: 50 },
+      { label: 'B', total: 200 },
+    ]);
+    expect(cleanGoals([])).toEqual([]);
+    for (const bad of [
+      'x',
+      [null],
+      [{ label: '', total: 5 }],
+      [{ label: 'A', total: 0 }],
+      [{ label: 'A', total: 1.5 }],
+      [{ label: 'A', total: '' }],
+      [{ label: 'x'.repeat(31), total: 5 }],
+      [{ label: 'A', total: 5 }, { label: 'B', total: 5 }],
+      Array.from({ length: 11 }, (_, i) => ({ label: 'A', total: i + 1 })),
+    ]) {
+      expect(cleanGoals(bad)).toBeNull();
+    }
+  });
+
+  it('fills one stretch at a time and points at the next goal', () => {
+    const goals = [{ label: 'A', total: 50 }, { label: 'B', total: 200 }];
+    expect(goalProgress(goals, -3)).toEqual([0, 0]);
+    expect(goalProgress(goals, 25)).toEqual([50, 0]);
+    expect(goalProgress(goals, 125)).toEqual([100, 50]);
+    expect(goalProgress(goals, 999)).toEqual([100, 100]);
+    expect(nextGoal(goals, 49)?.label).toBe('A');
+    expect(nextGoal(goals, 50)?.label).toBe('B');
+    expect(nextGoal(goals, 999)?.label).toBe('B');
+    expect(nextGoal([], 5)).toBeNull();
+  });
 });
