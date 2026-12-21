@@ -163,7 +163,7 @@ export default function PrivacyPage() {
           &ldquo;Contact&rdquo; below; there&apos;s no automated self-service deletion yet.
           Suspicious-user log entries are deleted automatically after one year. The record of
           stream-control changes is deleted automatically after 30 days. Raid history is kept until
-          the streamer asks us to remove it. Subathon counts are kept until the streamer deletes
+          the streamer asks us to remove it. Subathon counts and goal pictures are kept until the streamer deletes
           the event.
         </p>
 

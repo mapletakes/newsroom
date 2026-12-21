@@ -4,10 +4,12 @@ import { cleanup, render, screen } from '@testing-library/react';
 const reader = vi.hoisted(() => vi.fn(() => ({ joined: [], reporting: true })));
 vi.mock('@/lib/use-subathon-reader', () => ({ useSubathonReader: reader }));
 
+import { defaultDesign } from '@/lib/subathon-design';
+import { DEFAULT_OVERLAY_THEME } from '@/lib/theme';
 import { SubathonOverlay } from './SubathonOverlay';
 
 const STATE = {
-  eventId: 'e1', title: 'Charity stream', goals: [{ label: 'Karaoke', total: 1000 }, { label: 'Hot wings', total: 1500 }], status: 'live', total: 1234, theme: null, canCount: false,
+  eventId: 'e1', title: 'Charity stream', goals: [{ label: 'Karaoke', total: 1000 }, { label: 'Hot wings', total: 1500 }], status: 'live', total: 1234, design: defaultDesign(DEFAULT_OVERLAY_THEME), canCount: false,
   channels: [{ id: '1', login: 'one', displayName: 'One', total: 1000 }, { id: '2', login: 'two', displayName: 'Two', total: 234 }],
 };
 const answer = (body: unknown, status = 200) =>
@@ -43,6 +45,23 @@ describe('SubathonOverlay', () => {
     render(<SubathonOverlay token="t" showSplit />);
     await screen.findByText('1,234');
     expect(reader).toHaveBeenLastCalledWith(null);
+  });
+
+  it('follows the design, and shows goal pictures', async () => {
+    const id = '0b5e54a4-0000-4000-8000-000000000001';
+    answer({
+      ...STATE,
+      goals: [{ ...STATE.goals[0], image: id }, STATE.goals[1]],
+      design: { ...STATE.design, showTitle: false, showTotal: false, opacity: 0, corners: 8 },
+    });
+    const { container } = render(<SubathonOverlay token="t" showSplit />);
+    await screen.findByText('Hot wings');
+    expect(screen.queryByText('Charity stream')).toBeNull();
+    expect(screen.queryByText('1,234')).toBeNull();
+    expect([...container.querySelectorAll('img')].map((i) => i.getAttribute('src'))).toEqual([`/api/subathon/image/${id}`]);
+    const card = container.firstElementChild as HTMLElement;
+    expect(card.style.borderRadius).toBe('8px');
+    expect(card.style.boxShadow).toBe('');
   });
 
   it('says so when the link is dead', async () => {

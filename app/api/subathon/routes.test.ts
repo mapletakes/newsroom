@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   enabled: true,
   event: {} as Record<string, unknown>,
   calls: [] as unknown[],
+  images: [] as { id: string; png_base64: string }[],
 }));
 
 vi.mock('@/lib/session', () => ({ getApprovedSession: vi.fn(async () => state.session) }));
@@ -23,8 +24,9 @@ vi.mock('@/lib/supabase', () => ({
         if (table === 'streams') return { data: { subathon_enabled: state.enabled }, error: null };
         if (table === 'subathon_channels') return { data: [{ twitch_user_id: '1', login: 'one', display_name: 'One', last_seen_at: null }], error: null };
         if (table === 'subathon_subs') return { data: (inserted ?? []).map((_, i) => ({ id: i })), error: null };
+        if (table === 'subathon_images') return { data: one ? (state.images.find((i) => i.id === eqs.id) ?? null) : state.images, error: null };
         const hit = Object.entries(eqs).every(([k, v]) => state.event[k] === undefined || state.event[k] === v);
-        return { data: one ? (hit ? { ...state.event, streams: { approved: true, subathon_enabled: state.enabled, overlay_theme: null } } : null) : [], error: null };
+        return { data: one ? (hit ? { ...state.event, streams: { approved: true, subathon_enabled: state.enabled, overlay_theme: null, subathon_design: null } } : null) : [], error: null };
       };
       const chain: Record<string, unknown> = {};
       for (const m of ['select', 'eq', 'in', 'order', 'limit', 'insert', 'update', 'upsert', 'delete']) {
@@ -47,6 +49,8 @@ import { GET, PATCH, POST } from './route';
 import { POST as adjust } from './adjust/route';
 import { GET as overlay } from './overlay/route';
 import { POST as report } from './report/route';
+import { PUT as putDesign } from './design/route';
+import { GET as image } from './image/[id]/route';
 
 const START = Date.parse('2026-12-21T12:00:00Z');
 const req = (method: string, body?: unknown, query = '') =>
@@ -60,6 +64,7 @@ const saved = () =>
 beforeEach(() => {
   vi.clearAllMocks();
   state.calls = [];
+  state.images = [];
   state.enabled = true;
   state.session = { streamId: 's1', role: 'streamer', displayName: 'Me' };
   state.event = {
@@ -125,6 +130,71 @@ describe('controls', () => {
     const bad = await PATCH(req('PATCH', { goals: [{ label: '', total: 5 }] }));
     expect(bad.status).toBe(400);
     expect(await bad.json()).toMatchObject({ error: 'bad-goals' });
+  });
+
+  const png = (side: number) => {
+    const b = Buffer.alloc(33);
+    b.write('\x89PNG\r\n\x1a\n', 'latin1');
+    b.writeUInt32BE(side, 16);
+    b.writeUInt32BE(side, 20);
+    return `data:image/png;base64,${b.toString('base64')}`;
+  };
+  const KEPT = '0b5e54a4-0000-4000-8000-000000000001';
+  const OLD = '0b5e54a4-0000-4000-8000-000000000002';
+  const did = (table: string, method: string) =>
+    (state.calls as Call[]).filter((c) => c.table === table && c.method === method).map((c) => c.args);
+
+  it('stores new goal pictures, keeps used ones and deletes the rest', async () => {
+    state.images = [{ id: KEPT, png_base64: '' }, { id: OLD, png_base64: '' }];
+    const goals = [
+      { label: 'A', total: 1, image: KEPT },
+      { label: 'B', total: 2, image: png(128) },
+      { label: 'C', total: 3, image: '0b5e54a4-0000-4000-8000-00000000dead' },
+    ];
+    expect((await PATCH(req('PATCH', { goals }))).status).toBe(200);
+    const [[rows]] = did('subathon_images', 'insert') as [[{ id: string; event_id: string }[]]];
+    expect(rows).toHaveLength(1);
+    expect(rows[0].event_id).toBe('e1');
+    expect(did('subathon_events', 'update')[0][0]).toEqual({
+      goals: [
+        { label: 'A', total: 1, image: KEPT },
+        { label: 'B', total: 2, image: rows[0].id },
+        { label: 'C', total: 3 },
+      ],
+    });
+    expect(did('subathon_images', 'delete')).toHaveLength(1);
+    expect(did('subathon_images', 'in')).toEqual([['id', [OLD]]]);
+  });
+
+  it('refuses pictures that are not small PNGs', async () => {
+    const send = async (img: unknown) => (await PATCH(req('PATCH', { goals: [{ label: 'A', total: 1, image: img }] }))).json();
+    expect(await send(png(4000))).toMatchObject({ error: 'bad-image' });
+    expect(await send('data:image/png;base64,PHN2Zz4=')).toMatchObject({ error: 'bad-image' });
+    expect(await send('data:image/svg+xml;base64,PHN2Zz4=')).toMatchObject({ error: 'bad-goals' });
+    expect(await send('https://example.com/x.png')).toMatchObject({ error: 'bad-goals' });
+    expect(did('subathon_events', 'update')).toEqual([]);
+  });
+
+  it('serves a picture as a PNG and nothing else', async () => {
+    state.images = [{ id: KEPT, png_base64: 'AAEC' }];
+    const get = (id: string) => image(req('GET'), { params: Promise.resolve({ id }) });
+    const r = await get(KEPT);
+    expect(r.headers.get('content-type')).toBe('image/png');
+    expect([...new Uint8Array(await r.arrayBuffer())]).toEqual([0, 1, 2]);
+    expect((await get(OLD)).status).toBe(404);
+    expect((await get('nope')).status).toBe(404);
+  });
+
+  it('cleans a saved design, clears it, and keeps mods out', async () => {
+    const put = (design: unknown) => putDesign(req('PUT', { design }));
+    expect((await put({ opacity: 900, corners: 8, colors: { text: 'red;}', title: '#ABC' } })).status).toBe(200);
+    const saved = (did('streams', 'update')[0][0] as { subathon_design: Record<string, unknown> }).subathon_design;
+    expect(saved).toMatchObject({ opacity: 100, corners: 8, colors: { text: '#0d0d0e', title: '#aabbcc' } });
+    expect((await put(null)).status).toBe(200);
+    expect(did('streams', 'update')[1][0]).toEqual({ subathon_design: null });
+    expect((await put('x')).status).toBe(400);
+    state.session = { streamId: 's1', role: 'mod', displayName: 'Mod' };
+    expect((await put(null)).status).toBe(403);
   });
 
   it('refuses bad input and names an unknown channel', async () => {

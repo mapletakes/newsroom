@@ -1,5 +1,6 @@
 // Browser-side calls to the subathon API.
 
+import type { SubathonDesign } from '@/lib/subathon-design';
 import type { SubathonGoal, SubathonState } from '@/lib/subathon-shared';
 
 export const BAD_GOALS = 'Each goal needs a label and its own whole number of subs.';
@@ -12,6 +13,7 @@ const ERRORS: Record<string, string> = {
   twitch: 'Couldn’t reach Twitch. Try again in a moment.',
   'bad-request': 'That didn’t look right. Check it and try again.',
   'bad-goals': BAD_GOALS,
+  'bad-image': 'That picture couldn’t be used. Try another one.',
   'not-found': 'That’s gone. Reload the page.',
 };
 
@@ -38,6 +40,7 @@ export const updateEvent = (change: {
   title?: string;
   goals?: SubathonGoal[];
 }) => call('/api/subathon', 'PATCH', change);
+export const saveDesign = (design: SubathonDesign | null) => call('/api/subathon/design', 'PUT', { design });
 export const deleteEvent = (id: string) => call(`/api/subathon?id=${encodeURIComponent(id)}`, 'DELETE');
 export const addChannel = (login: string) => call('/api/subathon/channels', 'POST', { login });
 export const removeChannel = (id: string) =>

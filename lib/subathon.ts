@@ -5,8 +5,11 @@ import crypto from 'crypto';
 import { helixGet } from './raids';
 import type { Session } from './session';
 import type { supabaseAdmin } from './supabase';
+import { cleanDesign, defaultDesign } from './subathon-design';
 import {
+  GOAL_IMAGE_SAVED_PX,
   MAX_SUBATHON_CHANNELS,
+  newImageData,
   READER_STALE_MS,
   subathonStatus,
   type PastSubathon,
@@ -31,6 +34,7 @@ export class SubathonError extends Error {
       | 'no-such-user'
       | 'too-many-channels'
       | 'duplicate'
+      | 'bad-image'
       | 'twitch',
     public detail?: string,
   ) {
@@ -119,7 +123,23 @@ async function requireCurrent(sb: Sb, streamId: string): Promise<EventRow> {
   return event;
 }
 
+/** A stream's overlay design, and what it would be without one saved. */
+function streamDesign(row: { overlay_theme?: unknown; subathon_design?: unknown } | null) {
+  const fallback = defaultDesign(sanitizeOverlayTheme(row?.overlay_theme));
+  return {
+    design: row?.subathon_design ? cleanDesign(row.subathon_design, fallback) : fallback,
+    defaultDesign: fallback,
+  };
+}
+
 export async function getSubathonState(sb: Sb, streamId: string): Promise<SubathonState> {
+  const { data: stream, error: streamErr } = await sb
+    .from('streams')
+    .select('overlay_theme, subathon_design')
+    .eq('id', streamId)
+    .maybeSingle();
+  if (streamErr) throw new Error(streamErr.message);
+  const designs = streamDesign(stream);
   const { data, error } = await sb
     .from('subathon_events')
     .select(EVENT_COLUMNS)
@@ -128,7 +148,7 @@ export async function getSubathonState(sb: Sb, streamId: string): Promise<Subath
     .limit(PAST_LIMIT + 1);
   if (error) throw new Error(error.message);
   const [current, ...older] = (data ?? []) as EventRow[];
-  if (!current) return { event: null, past: [] };
+  if (!current) return { event: null, past: [], ...designs };
 
   const [channels, totals, recent, past] = await Promise.all([
     getChannels(sb, current.id),
@@ -176,7 +196,7 @@ export async function getSubathonState(sb: Sb, streamId: string): Promise<Subath
     countKey: current.count_key,
     viewKey: current.view_key,
   };
-  return { event, past };
+  return { event, past, ...designs };
 }
 
 /** The event an overlay link opens, while its stream still has the module. */
@@ -186,16 +206,21 @@ async function eventByToken(sb: Sb, token: string) {
   for (const column of ['view_key', 'count_key'] as const) {
     const { data, error } = await sb
       .from('subathon_events')
-      .select(`${EVENT_COLUMNS}, streams!inner(approved, subathon_enabled, overlay_theme)`)
+      .select(`${EVENT_COLUMNS}, streams!inner(approved, subathon_enabled, overlay_theme, subathon_design)`)
       .eq(column, token)
       .maybeSingle();
     if (error) throw new Error(error.message);
     if (!data) continue;
     const row = data as unknown as EventRow & {
-      streams: { approved: boolean | null; subathon_enabled: boolean | null; overlay_theme: unknown };
+      streams: {
+        approved: boolean | null;
+        subathon_enabled: boolean | null;
+        overlay_theme: unknown;
+        subathon_design: unknown;
+      };
     };
     if (row.streams.subathon_enabled !== true || row.streams.approved === false) return null;
-    return { event: row as EventRow, canCount: column === 'count_key', overlayTheme: row.streams.overlay_theme };
+    return { event: row as EventRow, canCount: column === 'count_key', design: streamDesign(row.streams).design };
   }
   return null;
 }
@@ -203,7 +228,7 @@ async function eventByToken(sb: Sb, token: string) {
 export async function getOverlayState(sb: Sb, token: string): Promise<SubathonOverlayState | null> {
   const found = await eventByToken(sb, token);
   if (!found) return null;
-  const { event, canCount, overlayTheme } = found;
+  const { event, canCount, design } = found;
   const [channels, totals] = await Promise.all([getChannels(sb, event.id), getTotals(sb, event.id)]);
   return {
     eventId: event.id,
@@ -212,7 +237,7 @@ export async function getOverlayState(sb: Sb, token: string): Promise<SubathonOv
     status: subathonStatus(event),
     total: totals.total,
     channels: channels.map((c) => toChannel(c, totals.byChannel)),
-    theme: overlayTheme ? sanitizeOverlayTheme(overlayTheme) : null,
+    design,
     canCount,
   };
 }
@@ -305,15 +330,53 @@ const channelRow = (eventId: string, u: TwitchUser) => ({
   display_name: u.displayName,
 });
 
+/** Whether a decoded picture is a PNG no bigger than the control page makes. */
+function isGoalPng(png: Buffer): boolean {
+  if (png.length < 24 || png.toString('latin1', 0, 8) !== '\x89PNG\r\n\x1a\n') return false;
+  const side = (at: number) => png.readUInt32BE(at);
+  return side(16) >= 1 && side(16) <= GOAL_IMAGE_SAVED_PX && side(20) >= 1 && side(20) <= GOAL_IMAGE_SAVED_PX;
+}
+
+type ImageRow = { id: string; png_base64: string };
+
+/** Gives new pictures an id. `saved`: ids the event already has; a picture
+ *  that isn't one of them was replaced in another tab, and is dropped. */
+function splitImages(goals: SubathonGoal[], saved: Set<string>): { goals: SubathonGoal[]; images: ImageRow[] } {
+  const images: ImageRow[] = [];
+  const out = goals.map(({ label, total, image }): SubathonGoal => {
+    if (!image) return { label, total };
+    const data = newImageData(image);
+    if (data === null) return saved.has(image) ? { label, total, image } : { label, total };
+    if (!isGoalPng(Buffer.from(data, 'base64'))) throw new SubathonError('bad-image');
+    const id = crypto.randomUUID();
+    images.push({ id, png_base64: data });
+    return { label, total, image: id };
+  });
+  return { goals: out, images };
+}
+
+async function insertImages(sb: Sb, eventId: string, images: ImageRow[]): Promise<void> {
+  if (images.length === 0) return;
+  const { error } = await sb.from('subathon_images').insert(images.map((i) => ({ ...i, event_id: eventId })));
+  if (error) throw new Error(error.message);
+}
+
+export async function getGoalImage(sb: Sb, id: string): Promise<Buffer | null> {
+  const { data, error } = await sb.from('subathon_images').select('png_base64').eq('id', id).maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? Buffer.from(data.png_base64, 'base64') : null;
+}
+
 export async function createEvent(
   sb: Sb,
   streamId: string,
   input: { title: string; goals: SubathonGoal[]; logins: string[] },
 ): Promise<string> {
+  const { goals, images } = splitImages(input.goals, new Set());
   const users = await Promise.all([...new Set(input.logins)].map(lookupChannel));
   const { data, error } = await sb
     .from('subathon_events')
-    .insert({ stream_id: streamId, title: input.title, goals: input.goals, count_key: newKey(), view_key: newKey() })
+    .insert({ stream_id: streamId, title: input.title, goals, count_key: newKey(), view_key: newKey() })
     .select('id')
     .single();
   if (error) {
@@ -323,10 +386,13 @@ export async function createEvent(
   // Spaced a millisecond apart so they list in the order they were typed.
   const base = Date.now();
   const rows = users.map((u, i) => ({ ...channelRow(data.id, u), created_at: new Date(base + i).toISOString() }));
-  const { error: channelErr } = await sb.from('subathon_channels').insert(rows);
-  if (channelErr) {
+  try {
+    const { error: channelErr } = await sb.from('subathon_channels').insert(rows);
+    if (channelErr) throw new Error(channelErr.message);
+    await insertImages(sb, data.id, images);
+  } catch (err) {
     await sb.from('subathon_events').delete().eq('id', data.id);
-    throw new Error(channelErr.message);
+    throw err;
   }
   return data.id;
 }
@@ -338,7 +404,6 @@ export async function updateEvent(sb: Sb, streamId: string, change: EventChange)
   const now = new Date().toISOString();
   const patch: Record<string, unknown> = {};
   if (change.title !== undefined) patch.title = change.title;
-  if (change.goals !== undefined) patch.goals = change.goals;
 
   const status = subathonStatus(event);
   if (change.action === 'start') {
@@ -351,8 +416,34 @@ export async function updateEvent(sb: Sb, streamId: string, change: EventChange)
     if (status !== 'ended') throw new SubathonError('wrong-state');
     patch.ended_at = null;
   }
+  let unused: string[] = [];
+  if (change.goals !== undefined) {
+    const { data, error } = await sb.from('subathon_images').select('id').eq('event_id', event.id);
+    if (error) throw new Error(error.message);
+    const saved = (data ?? []).map((r) => r.id as string);
+    const { goals, images } = splitImages(change.goals, new Set(saved));
+    await insertImages(sb, event.id, images);
+    patch.goals = goals;
+    unused = saved.filter((id) => !goals.some((g) => g.image === id));
+  }
   const { error } = await sb.from('subathon_events').update(patch).eq('id', event.id);
   if (error) throw new Error(error.message);
+  if (unused.length > 0) {
+    const { error: rmErr } = await sb.from('subathon_images').delete().in('id', unused);
+    // Harmless leftovers: they go when the event does.
+    if (rmErr) console.error('subathon: image cleanup failed:', rmErr.message);
+  }
+  return event.id;
+}
+
+/** Sets the design of every overlay of this stream's, or clears it. */
+export async function saveDesign(sb: Sb, streamId: string, raw: object | null): Promise<string> {
+  const event = await requireCurrent(sb, streamId);
+  const { data, error } = await sb.from('streams').select('overlay_theme').eq('id', streamId).maybeSingle();
+  if (error) throw new Error(error.message);
+  const design = raw && cleanDesign(raw, streamDesign(data).defaultDesign);
+  const { error: saveErr } = await sb.from('streams').update({ subathon_design: design }).eq('id', streamId);
+  if (saveErr) throw new Error(saveErr.message);
   return event.id;
 }
 

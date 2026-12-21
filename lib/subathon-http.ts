@@ -28,6 +28,7 @@ const STATUS: Record<SubathonError['code'], number> = {
   'no-such-user': 404,
   'too-many-channels': 409,
   duplicate: 409,
+  'bad-image': 400,
   twitch: 502,
 };
 

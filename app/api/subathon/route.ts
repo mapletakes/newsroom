@@ -2,11 +2,9 @@ import { NextRequest } from 'next/server';
 import { cleanTwitchLogin } from '@/lib/raids-shared';
 import { createEvent, deleteEvent, getSubathonState, updateEvent, type EventChange } from '@/lib/subathon';
 import { reply, requireSubathon, subathonEdit } from '@/lib/subathon-http';
-import { cleanGoals, MAX_SUBATHON_CHANNELS, MAX_TITLE_CHARS } from '@/lib/subathon-shared';
+import { cleanGoals, MAX_SUBATHON_CHANNELS, MAX_TITLE_CHARS, UUID } from '@/lib/subathon-shared';
 
 export const dynamic = 'force-dynamic';
-
-const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function cleanTitle(v: unknown): string | null {
   const s = typeof v === 'string' ? v.trim() : '';

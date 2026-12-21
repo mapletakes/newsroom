@@ -9,32 +9,27 @@ import { Button } from '@/components/ui/button';
 import { useConfirm } from '@/components/ui/confirm-dialog';
 import { Input, Textarea } from '@/components/ui/input';
 import { queryKeys } from '@/lib/query-keys';
+import { overlaySize, type SubathonDesign } from '@/lib/subathon-design';
 import {
   MAX_ADJUSTMENT,
-  cleanGoals,
-  MAX_GOAL,
-  MAX_GOAL_LABEL_CHARS,
-  MAX_GOALS,
   MAX_TITLE_CHARS,
   nextGoal,
-  overlayCardWidth,
   type PastSubathon,
   type SubathonEntry,
   type SubathonEvent,
-  type SubathonGoal,
 } from '@/lib/subathon-shared';
 import { useRealtimeChannel } from '@/lib/use-realtime-channel';
 import { useSubathonReader } from '@/lib/use-subathon-reader';
 import { useThrottled } from '@/lib/use-throttled';
+import { Design } from './DesignEditor';
+import { GoalFields, Goals, readGoals, type GoalRow } from './GoalsEditor';
+import { heading, type Run } from './shared-ui';
 import * as api from './subathon-api';
 
 const POLL_MS = 15_000;
 const REFRESH_GAP_MS = 2000;
 
 const count = (n: number) => n.toLocaleString('en-US');
-const heading = 'font-mono text-xs uppercase tracking-widest text-ink/60 mb-2';
-
-type Run = (work: () => Promise<unknown>) => Promise<boolean>;
 
 export function SubathonView({ channel }: { channel: string | null }) {
   const queryClient = useQueryClient();
@@ -90,6 +85,8 @@ export function SubathonView({ channel }: { channel: string | null }) {
           <CurrentEvent
             key={event.id}
             event={event}
+            design={data!.design}
+            defaultDesign={data!.defaultDesign}
             joined={reader.joined}
             reporting={reader.reporting}
             busy={busy}
@@ -160,12 +157,16 @@ function NewEvent({ defaultChannel, busy, run }: { defaultChannel: string | null
 
 function CurrentEvent({
   event,
+  design,
+  defaultDesign,
   joined,
   reporting,
   busy,
   run,
 }: {
   event: SubathonEvent;
+  design: SubathonDesign;
+  defaultDesign: SubathonDesign;
   joined: string[];
   reporting: boolean;
   busy: boolean;
@@ -277,9 +278,10 @@ function CurrentEvent({
         {open && <AddChannel busy={busy} run={run} />}
       </section>
 
-      <Links event={event} />
-      <Adjust event={event} busy={busy} run={run} />
       <Goals event={event} busy={busy} run={run} />
+      <Design event={event} design={design} defaultDesign={defaultDesign} busy={busy} run={run} />
+      <Links event={event} design={design} />
+      <Adjust event={event} busy={busy} run={run} />
       <Recent event={event} />
       {confirmDialog}
     </div>
@@ -311,15 +313,11 @@ function AddChannel({ busy, run }: { busy: boolean; run: Run }) {
   );
 }
 
-function Links({ event }: { event: SubathonEvent }) {
+function Links({ event, design }: { event: SubathonEvent; design: SubathonDesign }) {
   const [split, setSplit] = useState(true);
   const origin = typeof window === 'undefined' ? '' : window.location.origin;
-  // The card grows by a 26px line per channel; this leaves it a little room.
-  // Goals add their totals and up to three lines of label.
-  const height =
-    (split && event.channels.length > 1 ? 160 + event.channels.length * 26 : 150) +
-    (event.goals.length > 0 ? 80 : 0);
-  const width = overlayCardWidth(event.goals.length) + 20;
+  const lines = split && event.channels.length > 1 ? event.channels.length : 0;
+  const { width, height } = overlaySize(design, event.goals, lines);
   const url = (key: string) => `${origin}/subathon/overlay?token=${key}${split ? '' : '&split=0'}`;
   return (
     <section>
@@ -412,94 +410,6 @@ function Adjust({ event, busy, run }: { event: SubathonEvent; busy: boolean; run
           Subtract
         </Button>
       </div>
-    </section>
-  );
-}
-
-type GoalRow = { key: number; label: string; total: string };
-
-let goalKey = 0;
-const goalRow = (label = '', total = ''): GoalRow => ({ key: goalKey++, label, total });
-const goalRows = (goals: SubathonGoal[]) => goals.map((g) => goalRow(g.label, String(g.total)));
-
-/** The typed goals, skipping blank rows, or null after saying what's wrong. */
-function readGoals(rows: GoalRow[]): SubathonGoal[] | null {
-  const goals = cleanGoals(rows.filter((r) => r.label.trim() || r.total));
-  if (!goals) toast.error(api.BAD_GOALS);
-  return goals;
-}
-
-function GoalFields({ rows, onChange }: { rows: GoalRow[]; onChange: (rows: GoalRow[]) => void }) {
-  const edit = (key: number, patch: Partial<GoalRow>) =>
-    onChange(rows.map((r) => (r.key === key ? { ...r, ...patch } : r)));
-  return (
-    <div className="space-y-2">
-      {rows.map((r, i) => (
-        <div key={r.key} className="flex gap-2 items-center">
-          <Input
-            value={r.label}
-            onChange={(e) => edit(r.key, { label: e.target.value })}
-            maxLength={MAX_GOAL_LABEL_CHARS}
-            placeholder="Label"
-            aria-label={`Goal ${i + 1} label`}
-            className="flex-1 min-w-0"
-          />
-          <Input
-            type="number"
-            min={1}
-            max={MAX_GOAL}
-            value={r.total}
-            onChange={(e) => edit(r.key, { total: e.target.value })}
-            placeholder="Subs"
-            aria-label={`Goal ${i + 1} subs`}
-            className="w-28"
-          />
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            onClick={() => onChange(rows.filter((x) => x.key !== r.key))}
-            aria-label={`Remove goal ${i + 1}`}
-          >
-            Remove
-          </Button>
-        </div>
-      ))}
-      {rows.length < MAX_GOALS && (
-        <Button type="button" variant="outline" size="sm" onClick={() => onChange([...rows, goalRow()])}>
-          Add goal
-        </Button>
-      )}
-    </div>
-  );
-}
-
-function Goals({ event, busy, run }: { event: SubathonEvent; busy: boolean; run: Run }) {
-  const [rows, setRows] = useState(() => goalRows(event.goals));
-  const text = (list: GoalRow[]) => JSON.stringify(list.map((r) => [r.label, r.total]));
-  const unsaved = text(rows) !== text(goalRows(event.goals));
-  const save = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const goals = readGoals(rows);
-    // Back in order, as the overlay shows them.
-    if (goals && (await run(() => api.updateEvent({ goals })))) setRows(goalRows(goals));
-  };
-  return (
-    <section>
-      <h2 className={heading}>Goals</h2>
-      <p className="text-sm text-ink/70 leading-relaxed mb-3">
-        Each goal is a stop along the overlay’s bar, in order of subs. Totals count from the start of the
-        event.
-      </p>
-      <form onSubmit={save} className="space-y-3">
-        <GoalFields rows={rows} onChange={setRows} />
-        <div className="flex items-center gap-3">
-          <Button type="submit" size="sm" disabled={busy}>
-            Save goals
-          </Button>
-          {unsaved && <span className="text-sm text-rust">Not saved yet</span>}
-        </div>
-      </form>
     </section>
   );
 }

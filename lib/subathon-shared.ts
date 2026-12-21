@@ -1,7 +1,7 @@
 // Subathon counter: types, limits and the chat-notice parser, shared by the
 // readers (browser) and the API routes. No server imports.
 
-import type { OverlayTheme } from './theme';
+import type { SubathonDesign } from './subathon-design';
 
 /** Twitch lets one connection join 20 chats per 10 seconds; staying within
  *  that keeps joining to a single burst. */
@@ -12,6 +12,11 @@ export const MAX_GOAL = 1_000_000;
 /** As many labels as fit side by side under the overlay's bar. */
 export const MAX_GOALS = 10;
 export const MAX_GOAL_LABEL_CHARS = 30;
+/** Pictures are sent as 128px PNGs: twice the size shown, to stay sharp. */
+export const GOAL_IMAGE_SAVED_PX = 128;
+export const MAX_GOAL_IMAGE_BASE64 = 140_000;
+
+export const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export const MAX_TITLE_CHARS = 80;
 /** Far above any real gift bomb: only stops a forged report. */
 export const MAX_GIFT_BOMB = 10_000;
@@ -49,7 +54,27 @@ export function subathonStatus(e: { started_at: string | null; ended_at: string 
 // ── Goals ──────────────────────────────────────────────────────
 
 /** An event's goals are kept sorted by total, no two the same. */
-export type SubathonGoal = { label: string; total: number };
+export type SubathonGoal = {
+  label: string;
+  total: number;
+  /** The id of a saved picture or, on its way to the server, a PNG data URL. */
+  image?: string;
+};
+
+const PNG_URL = 'data:image/png;base64,';
+
+/** The base64 of a picture not saved yet, or null if it's a saved one's id. */
+export const newImageData = (image: string): string | null =>
+  image.startsWith(PNG_URL) ? image.slice(PNG_URL.length) : null;
+
+function isGoalImage(v: string): boolean {
+  const data = newImageData(v);
+  if (data === null) return UUID.test(v);
+  return data.length <= MAX_GOAL_IMAGE_BASE64 && /^[A-Za-z0-9+/]+={0,2}$/.test(data);
+}
+
+export const goalImageSrc = (image: string) =>
+  newImageData(image) === null ? `/api/subathon/image/${image}` : image;
 
 /** Goals as typed or sent, tidied and sorted; null if any isn't valid. */
 export function cleanGoals(raw: unknown): SubathonGoal[] | null {
@@ -60,7 +85,9 @@ export function cleanGoals(raw: unknown): SubathonGoal[] | null {
     const total = Number(g?.total);
     if (!label || label.length > MAX_GOAL_LABEL_CHARS) return null;
     if (!Number.isInteger(total) || total < 1 || total > MAX_GOAL) return null;
-    goals.push({ label, total });
+    const image = g.image ?? undefined;
+    if (image !== undefined && !(typeof image === 'string' && isGoalImage(image))) return null;
+    goals.push({ label, total, ...(image ? { image } : {}) });
   }
   if (new Set(goals.map((g) => g.total)).size !== goals.length) return null;
   return goals.sort((a, b) => a.total - b.total);
@@ -80,9 +107,6 @@ export function goalProgress(goals: SubathonGoal[], total: number): number[] {
   });
 }
 
-/** Widens the overlay's card so every goal has room for its label. */
-export const overlayCardWidth = (goals: number) => Math.max(480, goals * 120);
-
 export type SubathonChannel = { id: string; login: string; displayName: string; total: number };
 
 /** What an overlay link returns. */
@@ -93,7 +117,7 @@ export type SubathonOverlayState = {
   status: SubathonStatus;
   total: number;
   channels: SubathonChannel[];
-  theme: OverlayTheme | null;
+  design: SubathonDesign;
   /** This link may read chat and report subs. */
   canCount: boolean;
 };
@@ -126,7 +150,13 @@ export type SubathonEvent = {
 
 export type PastSubathon = { id: string; title: string; startedAt: string | null; endedAt: string; total: number };
 
-export type SubathonState = { event: SubathonEvent | null; past: PastSubathon[] };
+export type SubathonState = {
+  event: SubathonEvent | null;
+  past: PastSubathon[];
+  /** The overlay's design now, and the one it goes back to on reset. */
+  design: SubathonDesign;
+  defaultDesign: SubathonDesign;
+};
 
 // ── Twitch chat lines ──────────────────────────────────────────
 
