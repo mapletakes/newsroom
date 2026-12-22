@@ -5,14 +5,14 @@ import type { SubathonOverlayState } from '@/lib/subathon-shared';
 import { useRealtimeChannel } from '@/lib/use-realtime-channel';
 import { useSubathonReader } from '@/lib/use-subathon-reader';
 import { useThrottled } from '@/lib/use-throttled';
-import { SubathonCard } from './SubathonCard';
+import { EventCard } from './EventCard';
 
 /** Backstop for a dropped realtime subscription. */
 const POLL_MS = 15_000;
 /** Pings come once a second or faster during a gift bomb. */
 const REFRESH_GAP_MS = 2000;
 
-export function SubathonOverlay({ token, showSplit }: { token: string; showSplit: boolean }) {
+export function EventOverlay({ token, showSplit }: { token: string; showSplit: boolean }) {
   const [state, setState] = useState<SubathonOverlayState | null>(null);
   const [invalid, setInvalid] = useState(!token);
 
@@ -51,10 +51,10 @@ export function SubathonOverlay({ token, showSplit }: { token: string; showSplit
   if (invalid) {
     return (
       <div className="font-mono inline-block m-2 bg-white text-black border border-black px-3 py-1.5 text-xs">
-        Subathon overlay: this link doesn’t work anymore. Copy a new one from the Subathon page.
+        Event overlay: this link doesn’t work anymore. Copy a new one from the event’s page.
       </div>
     );
   }
   if (!state) return null;
-  return <SubathonCard {...state} channels={showSplit ? state.channels : []} />;
+  return <EventCard {...state} channels={showSplit ? state.channels : []} />;
 }

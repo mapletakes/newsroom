@@ -17,7 +17,7 @@ import {
   type SubathonGoal,
 } from '@/lib/subathon-shared';
 import { heading, type Run } from './shared-ui';
-import * as api from './subathon-api';
+import * as api from './events-api';
 
 export type GoalRow = { key: number; label: string; total: string; image?: string };
 
@@ -168,7 +168,7 @@ export function Goals({ event, busy, run }: { event: SubathonEvent; busy: boolea
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     const goals = readGoals(rows);
-    if (goals && (await run(() => api.updateEvent({ goals })))) setDraft(null);
+    if (goals && (await run(() => api.updateEvent(event.id, { goals })))) setDraft(null);
   };
   return (
     <section>

@@ -6,6 +6,8 @@ const state = vi.hoisted(() => ({
   session: null as null | Record<string, unknown>,
   enabled: true,
   event: {} as Record<string, unknown>,
+  events: [] as Record<string, unknown>[],
+  twitchUser: null as null | Record<string, unknown>,
   calls: [] as unknown[],
   images: [] as { id: string; png_base64: string }[],
 }));
@@ -13,10 +15,13 @@ const state = vi.hoisted(() => ({
 vi.mock('@/lib/session', () => ({ getApprovedSession: vi.fn(async () => state.session) }));
 vi.mock('@/lib/ratelimit', () => ({ checkRateLimit: vi.fn(async () => ({ ok: true })), hashKey: (s: string) => s }));
 vi.mock('@/lib/realtime', () => ({ broadcastSubathonChange: vi.fn(async () => {}) }));
-vi.mock('@/lib/raids', () => ({ helixGet: vi.fn(async () => null) }));
+vi.mock('@/lib/raids', () => ({ helixGet: vi.fn(async () => state.twitchUser) }));
 vi.mock('@/lib/supabase', () => ({
   supabaseAdmin: () => ({
-    rpc: async () => ({ data: [{ twitch_user_id: '1', total: 7 }, { twitch_user_id: null, total: 3 }], error: null }),
+    rpc: async (fn: string) => fn === 'subathon_stream_totals'
+      ? { data: [{ event_id: 'a', total: 42 }], error: null }
+      : fn === 'subathon_recent' ? { data: [], error: null }
+      : ({ data: [{ twitch_user_id: '1', total: 7 }, { twitch_user_id: null, total: 3 }], error: null }),
     from: (table: string) => {
       const eqs: Record<string, unknown> = {};
       let inserted: unknown[] | null = null;
@@ -26,12 +31,13 @@ vi.mock('@/lib/supabase', () => ({
         if (table === 'subathon_subs') return { data: (inserted ?? []).map((_, i) => ({ id: i })), error: null };
         if (table === 'subathon_images') return { data: one ? (state.images.find((i) => i.id === eqs.id) ?? null) : state.images, error: null };
         const hit = Object.entries(eqs).every(([k, v]) => state.event[k] === undefined || state.event[k] === v);
-        return { data: one ? (hit ? { ...state.event, streams: { approved: true, subathon_enabled: state.enabled, overlay_theme: null, subathon_design: null } } : null) : [], error: null };
+        return { data: one ? (hit ? { ...state.event, streams: { approved: true, subathon_enabled: state.enabled, overlay_theme: null } } : null) : state.events, error: null };
       };
       const chain: Record<string, unknown> = {};
       for (const m of ['select', 'eq', 'in', 'order', 'limit', 'insert', 'update', 'upsert', 'delete']) {
         chain[m] = (...args: unknown[]) => {
           state.calls.push({ table, method: m, args });
+          if (m === 'insert' && table === 'subathon_events') state.event = { ...(args[0] as object), id: state.event.id };
           if (m === 'eq') eqs[args[0] as string] = args[1];
           if (m === 'upsert') inserted = args[0] as unknown[];
           return chain;
@@ -45,13 +51,16 @@ vi.mock('@/lib/supabase', () => ({
 }));
 
 import { broadcastSubathonChange } from '@/lib/realtime';
-import { GET, PATCH, POST } from './route';
+import { DELETE, GET, PATCH, POST } from './route';
+import { GET as list } from './list/route';
+import { DELETE as removeChannel, POST as addChannel } from './channels/route';
 import { POST as adjust } from './adjust/route';
 import { GET as overlay } from './overlay/route';
 import { POST as report } from './report/route';
 import { PUT as putDesign } from './design/route';
 import { GET as image } from './image/[id]/route';
 
+const E1 = '0b5e54a4-0000-4000-8000-0000000000e1';
 const START = Date.parse('2026-12-21T12:00:00Z');
 const req = (method: string, body?: unknown, query = '') =>
   new NextRequest(`http://localhost/api/subathon${query}`, { method, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -66,9 +75,11 @@ beforeEach(() => {
   state.calls = [];
   state.images = [];
   state.enabled = true;
+  state.events = [];
+  state.twitchUser = null;
   state.session = { streamId: 's1', role: 'streamer', displayName: 'Me' };
   state.event = {
-    id: 'e1', stream_id: 's1', title: 'T', goals: [], started_at: new Date(START).toISOString(), ended_at: null,
+    id: E1, stream_id: 's1', title: 'T', goals: [], design: null, started_at: new Date(START).toISOString(), ended_at: null,
     count_key: 'COUNT', view_key: 'VIEW', created_at: new Date(START).toISOString(),
   };
 });
@@ -76,13 +87,13 @@ beforeEach(() => {
 describe('who can do what', () => {
   it('keeps mods, signed-out visitors and disabled channels out of the controls', async () => {
     state.session = null;
-    expect((await GET()).status).toBe(401);
+    expect((await GET(req('GET', undefined, `?id=${E1}`))).status).toBe(401);
     state.session = { streamId: 's1', role: 'mod', displayName: 'Mod' };
-    expect((await PATCH(req('PATCH', { action: 'start' }))).status).toBe(403);
-    expect((await adjust(req('POST', { amount: 5 }))).status).toBe(403);
+    expect((await PATCH(req('PATCH', { eventId: E1, action: 'start' }))).status).toBe(403);
+    expect((await adjust(req('POST', { eventId: E1, amount: 5 }))).status).toBe(403);
     state.session = { streamId: 's1', role: 'streamer', displayName: 'Me' };
     state.enabled = false;
-    expect((await GET()).status).toBe(403);
+    expect((await GET(req('GET', undefined, `?id=${E1}`))).status).toBe(403);
     expect((await overlay(req('GET', undefined, '?token=VIEW'))).status).toBe(401);
   });
 
@@ -108,7 +119,7 @@ describe('report', () => {
     );
     expect(await r.json()).toEqual({ ok: true, recorded: 1 });
     expect(saved()).toEqual(['k']);
-    expect(broadcastSubathonChange).toHaveBeenCalledWith('e1');
+    expect(broadcastSubathonChange).toHaveBeenCalledWith(E1);
   });
 
   it('counts nothing before the start, or after the end', async () => {
@@ -124,10 +135,10 @@ describe('report', () => {
 describe('controls', () => {
   it('saves goals in order, and refuses broken ones', async () => {
     const goals = [{ label: ' Late ', total: 200 }, { label: 'Early', total: '50' }];
-    expect((await PATCH(req('PATCH', { goals }))).status).toBe(200);
+    expect((await PATCH(req('PATCH', { eventId: E1, goals }))).status).toBe(200);
     const update = (state.calls as Call[]).find((c) => c.method === 'update');
     expect(update?.args[0]).toEqual({ goals: [{ label: 'Early', total: 50 }, { label: 'Late', total: 200 }] });
-    const bad = await PATCH(req('PATCH', { goals: [{ label: '', total: 5 }] }));
+    const bad = await PATCH(req('PATCH', { eventId: E1, goals: [{ label: '', total: 5 }] }));
     expect(bad.status).toBe(400);
     expect(await bad.json()).toMatchObject({ error: 'bad-goals' });
   });
@@ -151,10 +162,10 @@ describe('controls', () => {
       { label: 'B', total: 2, image: png(128) },
       { label: 'C', total: 3, image: '0b5e54a4-0000-4000-8000-00000000dead' },
     ];
-    expect((await PATCH(req('PATCH', { goals }))).status).toBe(200);
+    expect((await PATCH(req('PATCH', { eventId: E1, goals }))).status).toBe(200);
     const [[rows]] = did('subathon_images', 'insert') as [[{ id: string; event_id: string }[]]];
     expect(rows).toHaveLength(1);
-    expect(rows[0].event_id).toBe('e1');
+    expect(rows[0].event_id).toBe(E1);
     expect(did('subathon_events', 'update')[0][0]).toEqual({
       goals: [
         { label: 'A', total: 1, image: KEPT },
@@ -167,7 +178,7 @@ describe('controls', () => {
   });
 
   it('refuses pictures that are not small PNGs', async () => {
-    const send = async (img: unknown) => (await PATCH(req('PATCH', { goals: [{ label: 'A', total: 1, image: img }] }))).json();
+    const send = async (img: unknown) => (await PATCH(req('PATCH', { eventId: E1, goals: [{ label: 'A', total: 1, image: img }] }))).json();
     expect(await send(png(4000))).toMatchObject({ error: 'bad-image' });
     expect(await send('data:image/png;base64,PHN2Zz4=')).toMatchObject({ error: 'bad-image' });
     expect(await send('data:image/svg+xml;base64,PHN2Zz4=')).toMatchObject({ error: 'bad-goals' });
@@ -186,12 +197,13 @@ describe('controls', () => {
   });
 
   it('cleans a saved design, clears it, and keeps mods out', async () => {
-    const put = (design: unknown) => putDesign(req('PUT', { design }));
+    const put = (design: unknown) => putDesign(req('PUT', { eventId: E1, design }));
     expect((await put({ opacity: 900, corners: 8, colors: { text: 'red;}', title: '#ABC' } })).status).toBe(200);
-    const saved = (did('streams', 'update')[0][0] as { subathon_design: Record<string, unknown> }).subathon_design;
+    const saved = (did('subathon_events', 'update')[0][0] as { design: Record<string, unknown> }).design;
     expect(saved).toMatchObject({ opacity: 100, corners: 8, colors: { text: '#0d0d0e', title: '#aabbcc' } });
     expect((await put(null)).status).toBe(200);
-    expect(did('streams', 'update')[1][0]).toEqual({ subathon_design: null });
+    expect(did('subathon_events', 'update')[1][0]).toEqual({ design: null });
+    expect(did('streams', 'update')).toEqual([]);
     expect((await put('x')).status).toBe(400);
     state.session = { streamId: 's1', role: 'mod', displayName: 'Mod' };
     expect((await put(null)).status).toBe(403);
@@ -203,8 +215,57 @@ describe('controls', () => {
     const r = await POST(req('POST', { title: 'T', channels: ['ghost'] }));
     expect(r.status).toBe(404);
     expect(await r.json()).toMatchObject({ error: 'no-such-user', detail: 'ghost' });
-    expect((await adjust(req('POST', { amount: 0 }))).status).toBe(400);
-    expect((await adjust(req('POST', { amount: 1.5 }))).status).toBe(400);
-    expect((await PATCH(req('PATCH', { action: 'start' }))).status).toBe(409);
+    expect((await adjust(req('POST', { eventId: E1, amount: 0 }))).status).toBe(400);
+    expect((await adjust(req('POST', { eventId: E1, amount: 1.5 }))).status).toBe(400);
+    expect((await PATCH(req('PATCH', { eventId: E1, action: 'start' }))).status).toBe(409);
+  });
+});
+
+describe('several events', () => {
+  const did = (method: string) => (state.calls as Call[]).filter((c) => c.table === 'subathon_events' && c.method === method).map((c) => c.args);
+
+  it('lists every event with its own total', async () => {
+    const at = new Date(START).toISOString();
+    const row = (id: string, over: object) => ({ id, title: id, started_at: null, ended_at: null, created_at: at, subathon_channels: [], ...over });
+    state.events = [
+      row('a', { started_at: at, subathon_channels: [{ last_seen_at: new Date().toISOString() }, { last_seen_at: null }] }),
+      row('b', {}),
+      row('c', { started_at: at, ended_at: at }),
+    ];
+    expect(await (await list()).json()).toMatchObject([
+      { id: 'a', status: 'live', total: 42, channelCount: 2, beingRead: false },
+      { id: 'b', status: 'ready', total: 0 },
+      { id: 'c', status: 'ended', total: 0 },
+    ]);
+  });
+
+  it('creates one while another is open, starting from the newest design', async () => {
+    state.twitchUser = { id: '1', login: 'one', display_name: 'One' };
+    state.events = [{ design: { corners: 9 } }, { design: { corners: 1 } }];
+    const r = await POST(req('POST', { title: 'Next', channels: ['one'] }));
+    expect(await r.json()).toEqual({ ok: true, id: E1 });
+    expect(did('insert')[0][0]).toMatchObject({ title: 'Next', design: { corners: 9 } });
+    state.events = Array.from({ length: 100 }, () => ({ design: null }));
+    expect(await (await POST(req('POST', { title: 'One more', channels: ['one'] }))).json()).toMatchObject({ error: 'too-many-events' });
+  });
+
+  it('touches only events of the signed-in stream, and only the one named', async () => {
+    const every = (eventId: unknown) => [
+      GET(req('GET', undefined, `?id=${eventId}`)),
+      PATCH(req('PATCH', { eventId, title: 'X' })),
+      addChannel(req('POST', { eventId, login: 'one' })),
+      removeChannel(req('DELETE', undefined, `?eventId=${eventId}&id=1`)),
+      adjust(req('POST', { eventId, amount: 1 })),
+      putDesign(req('PUT', { eventId, design: null })),
+    ];
+    const statuses = async (id: unknown) => (await Promise.all(every(id))).map((r) => r.status);
+    expect(await statuses('nope')).toEqual(Array(6).fill(400));
+    expect(await statuses('0b5e54a4-0000-4000-8000-0000000000ff')).toEqual(Array(6).fill(404));
+    state.event.stream_id = 'someone-else';
+    expect(await statuses(E1)).toEqual(Array(6).fill(404));
+    expect((await DELETE(req('DELETE', undefined, `?id=${E1}`))).status).toBe(404);
+    expect(did('delete')).toHaveLength(1);
+    expect((state.calls as Call[]).filter((c) => c.method === 'eq' && c.args[0] === 'stream_id').every((c) => c.args[1] === 's1')).toBe(true);
+    expect(did('update')).toEqual([]);
   });
 });

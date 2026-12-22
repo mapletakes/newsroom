@@ -97,7 +97,7 @@ export function DeckView({
   raffleEnabled?: boolean;
   suspiciousLogEnabled?: boolean;
   raidsEnabled?: boolean;
-  /** Show the Subathon link: the module is on and this is the streamer. */
+  /** Show the Events link: the module is on and this is the streamer. */
   subathonEnabled?: boolean;
   /** Show the Stream Control link: the module is on and this person may use
    *  the panel. The Relay link is the streamer's alone (never curateOnly). */
@@ -1335,8 +1335,8 @@ export function DeckView({
               </Link>
             )}
             {subathonEnabled && (
-              <Link href="/subathon" className="underline hover:text-rust">
-                Subathon
+              <Link href="/events" className="underline hover:text-rust">
+                Events
               </Link>
             )}
             {streamControlEnabled && (

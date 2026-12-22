@@ -1,5 +1,5 @@
-// Subathon counter, server side: the streamer's event, its channels, and the
-// totals. See lib/subathon-reader.ts for where the subs come from.
+// Events (first built as the subathon counter, hence the names), server side:
+// a streamer's events, their channels, and the totals. See lib/subathon-reader.ts for where the subs come from.
 
 import crypto from 'crypto';
 import { helixGet } from './raids';
@@ -8,11 +8,11 @@ import type { supabaseAdmin } from './supabase';
 import { cleanDesign, defaultDesign } from './subathon-design';
 import {
   GOAL_IMAGE_SAVED_PX,
+  MAX_EVENTS,
   MAX_SUBATHON_CHANNELS,
   newImageData,
   READER_STALE_MS,
   subathonStatus,
-  type PastSubathon,
   type ReportedSub,
   type SubathonChannel,
   type SubathonEntry,
@@ -20,6 +20,7 @@ import {
   type SubathonGoal,
   type SubathonOverlayState,
   type SubathonState,
+  type SubathonSummary,
 } from './subathon-shared';
 import { sanitizeOverlayTheme } from './theme';
 
@@ -29,7 +30,7 @@ export class SubathonError extends Error {
   constructor(
     public code:
       | 'not-found'
-      | 'event-open'
+      | 'too-many-events'
       | 'wrong-state'
       | 'no-such-user'
       | 'too-many-channels'
@@ -43,17 +44,17 @@ export class SubathonError extends Error {
 }
 
 const RECENT_LIMIT = 25;
-const PAST_LIMIT = 20;
 /** Leeway for Twitch's clock running ahead of ours. */
 const CLOCK_SKEW_MS = 60_000;
 
-const EVENT_COLUMNS = 'id, stream_id, title, goals, started_at, ended_at, count_key, view_key, created_at';
+const EVENT_COLUMNS = 'id, stream_id, title, goals, design, started_at, ended_at, count_key, view_key, created_at';
 
 type EventRow = {
   id: string;
   stream_id: string;
   title: string;
   goals: SubathonGoal[];
+  design: unknown;
   started_at: string | null;
   ended_at: string | null;
   count_key: string;
@@ -104,83 +105,80 @@ const toChannel = (c: ChannelRow, byChannel: Map<string, number>): SubathonChann
   total: byChannel.get(c.twitch_user_id) ?? 0,
 });
 
-/** The newest event is the current one, ended or not, until another is made. */
-async function currentEvent(sb: Sb, streamId: string): Promise<EventRow | null> {
+async function requireEvent(sb: Sb, streamId: string, eventId: string): Promise<EventRow> {
   const { data, error } = await sb
     .from('subathon_events')
     .select(EVENT_COLUMNS)
+    .eq('id', eventId)
     .eq('stream_id', streamId)
-    .order('created_at', { ascending: false })
-    .limit(1)
     .maybeSingle();
   if (error) throw new Error(error.message);
-  return data as EventRow | null;
+  if (!data) throw new SubathonError('not-found');
+  return data as EventRow;
 }
 
-async function requireCurrent(sb: Sb, streamId: string): Promise<EventRow> {
-  const event = await currentEvent(sb, streamId);
-  if (!event) throw new SubathonError('not-found');
-  return event;
+/** An event's overlay design, and what it would be without one saved. */
+function eventDesign(design: unknown, overlayTheme: unknown) {
+  const fallback = defaultDesign(sanitizeOverlayTheme(overlayTheme));
+  return { design: design ? cleanDesign(design, fallback) : fallback, defaultDesign: fallback };
 }
 
-/** A stream's overlay design, and what it would be without one saved. */
-function streamDesign(row: { overlay_theme?: unknown; subathon_design?: unknown } | null) {
-  const fallback = defaultDesign(sanitizeOverlayTheme(row?.overlay_theme));
-  return {
-    design: row?.subathon_design ? cleanDesign(row.subathon_design, fallback) : fallback,
-    defaultDesign: fallback,
-  };
-}
-
-export async function getSubathonState(sb: Sb, streamId: string): Promise<SubathonState> {
-  const { data: stream, error: streamErr } = await sb
-    .from('streams')
-    .select('overlay_theme, subathon_design')
-    .eq('id', streamId)
-    .maybeSingle();
-  if (streamErr) throw new Error(streamErr.message);
-  const designs = streamDesign(stream);
-  const { data, error } = await sb
-    .from('subathon_events')
-    .select(EVENT_COLUMNS)
-    .eq('stream_id', streamId)
-    .order('created_at', { ascending: false })
-    .limit(PAST_LIMIT + 1);
+async function getOverlayTheme(sb: Sb, streamId: string): Promise<unknown> {
+  const { data, error } = await sb.from('streams').select('overlay_theme').eq('id', streamId).maybeSingle();
   if (error) throw new Error(error.message);
-  const [current, ...older] = (data ?? []) as EventRow[];
-  if (!current) return { event: null, past: [], ...designs };
+  return data?.overlay_theme;
+}
 
-  const [channels, totals, recent, past] = await Promise.all([
-    getChannels(sb, current.id),
-    getTotals(sb, current.id),
-    sb.rpc('subathon_recent', { p_event_id: current.id, p_limit: RECENT_LIMIT }),
-    Promise.all(
-      older.map(
-        async (e): Promise<PastSubathon> => ({
-          id: e.id,
-          title: e.title,
-          startedAt: e.started_at,
-          endedAt: e.ended_at ?? e.created_at,
-          total: (await getTotals(sb, e.id)).total,
-        }),
-      ),
-    ),
+const isFresh = (lastSeen: string | null) => !!lastSeen && Date.now() - Date.parse(lastSeen) < READER_STALE_MS;
+
+/** All of a stream's events, newest first. */
+export async function listEvents(sb: Sb, streamId: string): Promise<SubathonSummary[]> {
+  const [events, totals] = await Promise.all([
+    sb
+      .from('subathon_events')
+      .select('id, title, started_at, ended_at, created_at, subathon_channels(last_seen_at)')
+      .eq('stream_id', streamId)
+      .order('created_at', { ascending: false }),
+    sb.rpc('subathon_stream_totals', { p_stream_id: streamId }),
+  ]);
+  if (events.error) throw new Error(events.error.message);
+  if (totals.error) throw new Error(totals.error.message);
+  const byEvent = new Map(
+    ((totals.data ?? []) as { event_id: string; total: number }[]).map((r) => [r.event_id, Number(r.total)]),
+  );
+  return ((events.data ?? []) as (Omit<EventRow, 'design'> & { subathon_channels: { last_seen_at: string | null }[] })[]).map(
+    (e) => ({
+      id: e.id,
+      title: e.title,
+      status: subathonStatus(e),
+      createdAt: e.created_at,
+      endedAt: e.ended_at,
+      total: byEvent.get(e.id) ?? 0,
+      channelCount: e.subathon_channels.length,
+      beingRead: e.subathon_channels.every((c) => isFresh(c.last_seen_at)),
+    }),
+  );
+}
+
+export async function getEventState(sb: Sb, streamId: string, eventId: string): Promise<SubathonState> {
+  const row = await requireEvent(sb, streamId, eventId);
+  const [channels, totals, recent, theme] = await Promise.all([
+    getChannels(sb, row.id),
+    getTotals(sb, row.id),
+    sb.rpc('subathon_recent', { p_event_id: row.id, p_limit: RECENT_LIMIT }),
+    getOverlayTheme(sb, streamId),
   ]);
   if (recent.error) throw new Error(recent.error.message);
 
-  const now = Date.now();
   const event: SubathonEvent = {
-    id: current.id,
-    title: current.title,
-    goals: current.goals,
-    status: subathonStatus(current),
-    startedAt: current.started_at,
-    endedAt: current.ended_at,
+    id: row.id,
+    title: row.title,
+    goals: row.goals,
+    status: subathonStatus(row),
+    startedAt: row.started_at,
+    endedAt: row.ended_at,
     total: totals.total,
-    channels: channels.map((c) => ({
-      ...toChannel(c, totals.byChannel),
-      beingRead: !!c.last_seen_at && now - Date.parse(c.last_seen_at) < READER_STALE_MS,
-    })),
+    channels: channels.map((c) => ({ ...toChannel(c, totals.byChannel), beingRead: isFresh(c.last_seen_at) })),
     recent: ((recent.data ?? []) as Record<string, unknown>[]).map(
       (r) =>
         ({
@@ -193,10 +191,10 @@ export async function getSubathonState(sb: Sb, streamId: string): Promise<Subath
           at: r.occurred_at,
         }) as SubathonEntry,
     ),
-    countKey: current.count_key,
-    viewKey: current.view_key,
+    countKey: row.count_key,
+    viewKey: row.view_key,
   };
-  return { event, past, ...designs };
+  return { event, ...eventDesign(row.design, theme) };
 }
 
 /** The event an overlay link opens, while its stream still has the module. */
@@ -206,21 +204,17 @@ async function eventByToken(sb: Sb, token: string) {
   for (const column of ['view_key', 'count_key'] as const) {
     const { data, error } = await sb
       .from('subathon_events')
-      .select(`${EVENT_COLUMNS}, streams!inner(approved, subathon_enabled, overlay_theme, subathon_design)`)
+      .select(`${EVENT_COLUMNS}, streams!inner(approved, subathon_enabled, overlay_theme)`)
       .eq(column, token)
       .maybeSingle();
     if (error) throw new Error(error.message);
     if (!data) continue;
     const row = data as unknown as EventRow & {
-      streams: {
-        approved: boolean | null;
-        subathon_enabled: boolean | null;
-        overlay_theme: unknown;
-        subathon_design: unknown;
-      };
+      streams: { approved: boolean | null; subathon_enabled: boolean | null; overlay_theme: unknown };
     };
     if (row.streams.subathon_enabled !== true || row.streams.approved === false) return null;
-    return { event: row as EventRow, canCount: column === 'count_key', design: streamDesign(row.streams).design };
+    const { design } = eventDesign(row.design, row.streams.overlay_theme);
+    return { event: row as EventRow, canCount: column === 'count_key', design };
   }
   return null;
 }
@@ -373,16 +367,22 @@ export async function createEvent(
   input: { title: string; goals: SubathonGoal[]; logins: string[] },
 ): Promise<string> {
   const { goals, images } = splitImages(input.goals, new Set());
+  const { data: existing, error: listErr } = await sb
+    .from('subathon_events')
+    .select('design')
+    .eq('stream_id', streamId)
+    .order('created_at', { ascending: false });
+  if (listErr) throw new Error(listErr.message);
+  if ((existing ?? []).length >= MAX_EVENTS) throw new SubathonError('too-many-events');
+  // Starts as a copy of the newest event's look, then goes its own way.
+  const design = existing?.[0]?.design ?? null;
   const users = await Promise.all([...new Set(input.logins)].map(lookupChannel));
   const { data, error } = await sb
     .from('subathon_events')
-    .insert({ stream_id: streamId, title: input.title, goals, count_key: newKey(), view_key: newKey() })
+    .insert({ stream_id: streamId, title: input.title, goals, design, count_key: newKey(), view_key: newKey() })
     .select('id')
     .single();
-  if (error) {
-    if (error.code === '23505') throw new SubathonError('event-open');
-    throw new Error(error.message);
-  }
+  if (error) throw new Error(error.message);
   // Spaced a millisecond apart so they list in the order they were typed.
   const base = Date.now();
   const rows = users.map((u, i) => ({ ...channelRow(data.id, u), created_at: new Date(base + i).toISOString() }));
@@ -399,8 +399,8 @@ export async function createEvent(
 
 export type EventChange = { action?: 'start' | 'stop' | 'reopen'; title?: string; goals?: SubathonGoal[] };
 
-export async function updateEvent(sb: Sb, streamId: string, change: EventChange): Promise<string> {
-  const event = await requireCurrent(sb, streamId);
+export async function updateEvent(sb: Sb, streamId: string, eventId: string, change: EventChange): Promise<string> {
+  const event = await requireEvent(sb, streamId, eventId);
   const now = new Date().toISOString();
   const patch: Record<string, unknown> = {};
   if (change.title !== undefined) patch.title = change.title;
@@ -436,14 +436,12 @@ export async function updateEvent(sb: Sb, streamId: string, change: EventChange)
   return event.id;
 }
 
-/** Sets the design of every overlay of this stream's, or clears it. */
-export async function saveDesign(sb: Sb, streamId: string, raw: object | null): Promise<string> {
-  const event = await requireCurrent(sb, streamId);
-  const { data, error } = await sb.from('streams').select('overlay_theme').eq('id', streamId).maybeSingle();
+/** Sets the design of the event's overlays, or clears it. */
+export async function saveDesign(sb: Sb, streamId: string, eventId: string, raw: object | null): Promise<string> {
+  const event = await requireEvent(sb, streamId, eventId);
+  const design = raw && cleanDesign(raw, eventDesign(null, await getOverlayTheme(sb, streamId)).defaultDesign);
+  const { error } = await sb.from('subathon_events').update({ design }).eq('id', event.id);
   if (error) throw new Error(error.message);
-  const design = raw && cleanDesign(raw, streamDesign(data).defaultDesign);
-  const { error: saveErr } = await sb.from('streams').update({ subathon_design: design }).eq('id', streamId);
-  if (saveErr) throw new Error(saveErr.message);
   return event.id;
 }
 
@@ -459,8 +457,8 @@ export async function deleteEvent(sb: Sb, streamId: string, eventId: string): Pr
   return eventId;
 }
 
-export async function addEventChannel(sb: Sb, streamId: string, login: string): Promise<string> {
-  const event = await requireCurrent(sb, streamId);
+export async function addEventChannel(sb: Sb, streamId: string, eventId: string, login: string): Promise<string> {
+  const event = await requireEvent(sb, streamId, eventId);
   const channels = await getChannels(sb, event.id);
   if (channels.length >= MAX_SUBATHON_CHANNELS) throw new SubathonError('too-many-channels');
   const user = await lookupChannel(login);
@@ -473,8 +471,13 @@ export async function addEventChannel(sb: Sb, streamId: string, login: string): 
 }
 
 /** Takes the channel's subs out of the total with it. */
-export async function removeEventChannel(sb: Sb, streamId: string, channelId: string): Promise<string> {
-  const event = await requireCurrent(sb, streamId);
+export async function removeEventChannel(
+  sb: Sb,
+  streamId: string,
+  eventId: string,
+  channelId: string,
+): Promise<string> {
+  const event = await requireEvent(sb, streamId, eventId);
   const { error } = await sb
     .from('subathon_channels')
     .delete()
@@ -487,9 +490,10 @@ export async function removeEventChannel(sb: Sb, streamId: string, channelId: st
 export async function adjustTotal(
   sb: Sb,
   session: Session,
+  eventId: string,
   input: { channelId: string | null; amount: number },
 ): Promise<string> {
-  const event = await requireCurrent(sb, session.streamId);
+  const event = await requireEvent(sb, session.streamId, eventId);
   const { error } = await sb.from('subathon_subs').insert({
     event_id: event.id,
     twitch_user_id: input.channelId,

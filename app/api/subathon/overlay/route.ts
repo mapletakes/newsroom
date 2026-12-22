@@ -1,4 +1,4 @@
-// What a subathon overlay shows. Auth is the event's own link key, not the
+// What an event's overlay shows. Auth is the event's own link key, not the
 // stream's add token: this link gets handed to other streamers.
 
 import { NextRequest } from 'next/server';

@@ -13,9 +13,9 @@ import {
 } from '@/lib/subathon-design';
 import type { SubathonEvent, SubathonGoal } from '@/lib/subathon-shared';
 import { PALETTE_META } from '@/lib/theme';
-import { SubathonCard } from './overlay/SubathonCard';
+import { EventCard } from './overlay/EventCard';
 import { heading, type Run } from './shared-ui';
-import * as api from './subathon-api';
+import * as api from './events-api';
 
 const COLOR_LABELS: Record<DesignColor, string> = {
   background: 'Background',
@@ -73,7 +73,7 @@ export function Design({
   const d = draft ?? design;
   const change = (patch: Partial<SubathonDesign>) => setDraft({ ...d, ...patch });
   const save = async (next: SubathonDesign | null) => {
-    if (await run(() => api.saveDesign(next))) discard();
+    if (await run(() => api.saveDesign(event.id, next))) discard();
   };
 
   const goals = event.goals.length > 0 ? event.goals : SAMPLE_GOALS;
@@ -84,12 +84,12 @@ export function Design({
     <section>
       <h2 className={heading}>Overlay design</h2>
       <p className="text-sm text-ink/70 leading-relaxed mb-3">
-        Every overlay link for your events uses this design, including the other streamers’. Until you save
-        one, it matches your main overlay.
+        For this event’s overlay links, including the ones you give other streamers. A new event starts with
+        your newest event’s design, or your main overlay’s look if that has none.
       </p>
 
       <div className="border border-ink/20 p-2 mb-4 overflow-x-auto" style={{ background: PREVIEW_BACKDROP }}>
-        <SubathonCard title={event.title} goals={goals} total={total} channels={event.channels} design={d} />
+        <EventCard title={event.title} goals={goals} total={total} channels={event.channels} design={d} />
       </div>
 
       <div className="flex flex-wrap gap-2 mb-3" role="group" aria-label="Start from a colour set">

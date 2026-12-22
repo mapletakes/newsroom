@@ -107,7 +107,7 @@ export default function PrivacyPage() {
             outside that channel.
           </li>
           <li>
-            <strong>Subathon counter, only while a streamer runs one:</strong> we read the public
+            <strong>Event sub counters, only while a streamer runs one:</strong> we read the public
             chat of the channels the streamer lists and keep each subscription notice Twitch posts
             there: the username of who subscribed or paid for gift subs, the tier, how many, and
             when. We don&apos;t store who received a gift sub, and other chat messages are ignored.
@@ -163,7 +163,7 @@ export default function PrivacyPage() {
           &ldquo;Contact&rdquo; below; there&apos;s no automated self-service deletion yet.
           Suspicious-user log entries are deleted automatically after one year. The record of
           stream-control changes is deleted automatically after 30 days. Raid history is kept until
-          the streamer asks us to remove it. Subathon counts and goal pictures are kept until the streamer deletes
+          the streamer asks us to remove it. Event sub counts and goal pictures are kept until the streamer deletes
           the event.
         </p>
 

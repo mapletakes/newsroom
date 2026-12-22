@@ -2,19 +2,16 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AppHeader } from '@/components/AppHeader';
 import { Button } from '@/components/ui/button';
 import { useConfirm } from '@/components/ui/confirm-dialog';
-import { Input, Textarea } from '@/components/ui/input';
+import { Input } from '@/components/ui/input';
 import { queryKeys } from '@/lib/query-keys';
 import { overlaySize, type SubathonDesign } from '@/lib/subathon-design';
 import {
   MAX_ADJUSTMENT,
-  MAX_TITLE_CHARS,
   nextGoal,
-  type PastSubathon,
   type SubathonEntry,
   type SubathonEvent,
 } from '@/lib/subathon-shared';
@@ -22,140 +19,45 @@ import { useRealtimeChannel } from '@/lib/use-realtime-channel';
 import { useSubathonReader } from '@/lib/use-subathon-reader';
 import { useThrottled } from '@/lib/use-throttled';
 import { Design } from './DesignEditor';
-import { GoalFields, Goals, readGoals, type GoalRow } from './GoalsEditor';
-import { heading, type Run } from './shared-ui';
-import * as api from './subathon-api';
+import * as api from './events-api';
+import { EventsShell } from './EventsShell';
+import { Goals } from './GoalsEditor';
+import { count, heading, type Run } from './shared-ui';
+import { useRun } from './use-run';
 
 const POLL_MS = 15_000;
 const REFRESH_GAP_MS = 2000;
 
-const count = (n: number) => n.toLocaleString('en-US');
-
-export function SubathonView({ channel }: { channel: string | null }) {
-  const queryClient = useQueryClient();
-  const [busy, setBusy] = useState(false);
+export function EventView({ id, channel }: { id: string; channel: string | null }) {
   const { data, error, isLoading } = useQuery({
-    queryKey: queryKeys.subathon(),
-    queryFn: api.fetchState,
+    queryKey: queryKeys.subathonEvent(id),
+    queryFn: () => api.fetchEvent(id),
     refetchInterval: POLL_MS,
     refetchOnWindowFocus: true,
   });
-  const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.subathon() });
+  const { busy, run, refresh } = useRun();
   const onPing = useThrottled(refresh, REFRESH_GAP_MS);
-  const event = data?.event ?? null;
-  useRealtimeChannel(event ? `subathon:${event.id}` : null, onPing);
+  useRealtimeChannel(data ? `subathon:${id}` : null, onPing);
 
   // This page counts too, as a second copy beside the OBS source.
+  const event = data?.event;
   const reader = useSubathonReader(
-    event && event.status !== 'ended' ? { token: event.countKey, eventId: event.id, channels: event.channels } : null,
+    event && event.status !== 'ended' ? { token: event.countKey, eventId: id, channels: event.channels } : null,
   );
 
-  const run: Run = async (work) => {
-    setBusy(true);
-    try {
-      await work();
-      await refresh();
-      return true;
-    } catch (err) {
-      toast.error((err as Error).message);
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
-    <div className="min-h-screen flex flex-col">
-      <AppHeader
-        className="border-b-2 border-ink px-6 py-3 gap-6"
-        section="subathon"
-        right={
-          <>
-            {channel && <span className="uppercase tracking-widest">#{channel}</span>}
-            <Link href="/deck" className="underline hover:text-rust">
-              Deck
-            </Link>
-          </>
-        }
-      />
-      <main className="px-6 py-6 max-w-3xl w-full mx-auto space-y-8">
-        {error && <p className="text-rust">{(error as Error).message}</p>}
-        {isLoading && <p className="text-ink/60">Loading…</p>}
-        {event && (
-          <CurrentEvent
-            key={event.id}
-            event={event}
-            design={data!.design}
-            defaultDesign={data!.defaultDesign}
-            joined={reader.joined}
-            reporting={reader.reporting}
-            busy={busy}
-            run={run}
-          />
-        )}
-        {data && (!event || event.status === 'ended') && (
-          <NewEvent defaultChannel={channel} busy={busy} run={run} />
-        )}
-        {data && data.past.length > 0 && <PastEvents past={data.past} busy={busy} run={run} />}
-      </main>
-    </div>
+    <EventsShell channel={channel}>
+      <Link href="/events" className="inline-block underline hover:text-rust font-mono text-sm">
+        ← All events
+      </Link>
+      {error && <p className="text-rust">{(error as Error).message}</p>}
+      {isLoading && <p className="text-ink/60">Loading…</p>}
+      {data && <EventDetails {...data} joined={reader.joined} reporting={reader.reporting} busy={busy} run={run} />}
+    </EventsShell>
   );
 }
 
-function NewEvent({ defaultChannel, busy, run }: { defaultChannel: string | null; busy: boolean; run: Run }) {
-  const [title, setTitle] = useState('');
-  const [goals, setGoals] = useState<GoalRow[]>([]);
-  const [channels, setChannels] = useState(defaultChannel ?? '');
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const list = channels.split(/[\s,]+/).filter(Boolean);
-    const wanted = readGoals(goals);
-    if (wanted) await run(() => api.createEvent({ title, goals: wanted, channels: list }));
-  };
-
-  return (
-    <form onSubmit={submit} className="space-y-4">
-      <div>
-        <h1 className="font-display text-3xl font-bold mb-1">New event</h1>
-        <p className="text-ink/70 leading-relaxed">
-          Counts subs and gift subs across every channel you list. The other streamers don’t need a
-          Broadside account.
-        </p>
-      </div>
-      <label className="block">
-        <span className="block font-mono text-xs mb-1">Name, shown on the overlay</span>
-        <Input
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          maxLength={MAX_TITLE_CHARS}
-          required
-          className="w-full"
-        />
-      </label>
-      <label className="block">
-        <span className="block font-mono text-xs mb-1">Twitch channels, one per line</span>
-        <Textarea
-          value={channels}
-          onChange={(e) => setChannels(e.target.value)}
-          rows={4}
-          required
-          className="w-full"
-        />
-      </label>
-      <div>
-        <p className="font-mono text-xs mb-1">Goals (optional), in total subs</p>
-        <GoalFields rows={goals} onChange={setGoals} />
-      </div>
-      <Button type="submit" disabled={busy}>
-        Create event
-      </Button>
-      <p className="text-sm text-ink/60">Nothing counts until you press Start.</p>
-    </form>
-  );
-}
-
-function CurrentEvent({
+function EventDetails({
   event,
   design,
   defaultDesign,
@@ -185,7 +87,7 @@ function CurrentEvent({
       description: 'Subs stop counting. The overlay keeps showing the final total, and you can reopen the event.',
       confirmText: 'End event',
     });
-    if (yes) await run(() => api.updateEvent({ action: 'stop' }));
+    if (yes) await run(() => api.updateEvent(event.id, { action: 'stop' }));
   };
 
   const remove = async (id: string, name: string, total: number) => {
@@ -198,7 +100,7 @@ function CurrentEvent({
       confirmText: 'Remove',
       destructive: true,
     });
-    if (yes) await run(() => api.removeChannel(id));
+    if (yes) await run(() => api.removeChannel(event.id, id));
   };
 
   return (
@@ -216,7 +118,7 @@ function CurrentEvent({
         </p>
         <div className="flex flex-wrap gap-2">
           {event.status === 'ready' && (
-            <Button disabled={busy} onClick={() => run(() => api.updateEvent({ action: 'start' }))}>
+            <Button disabled={busy} onClick={() => run(() => api.updateEvent(event.id, { action: 'start' }))}>
               Start counting
             </Button>
           )}
@@ -229,7 +131,7 @@ function CurrentEvent({
             <Button
               variant="outline"
               disabled={busy}
-              onClick={() => run(() => api.updateEvent({ action: 'reopen' }))}
+              onClick={() => run(() => api.updateEvent(event.id, { action: 'reopen' }))}
             >
               Reopen
             </Button>
@@ -275,7 +177,7 @@ function CurrentEvent({
             </li>
           ))}
         </ul>
-        {open && <AddChannel busy={busy} run={run} />}
+        {open && <AddChannel eventId={event.id} busy={busy} run={run} />}
       </section>
 
       <Goals event={event} busy={busy} run={run} />
@@ -288,14 +190,14 @@ function CurrentEvent({
   );
 }
 
-function AddChannel({ busy, run }: { busy: boolean; run: Run }) {
+function AddChannel({ eventId, busy, run }: { eventId: string; busy: boolean; run: Run }) {
   const [login, setLogin] = useState('');
   return (
     <form
       className="flex gap-2 mt-3"
       onSubmit={async (e) => {
         e.preventDefault();
-        if (await run(() => api.addChannel(login))) setLogin('');
+        if (await run(() => api.addChannel(eventId, login))) setLogin('');
       }}
     >
       <Input
@@ -318,13 +220,13 @@ function Links({ event, design }: { event: SubathonEvent; design: SubathonDesign
   const origin = typeof window === 'undefined' ? '' : window.location.origin;
   const lines = split && event.channels.length > 1 ? event.channels.length : 0;
   const { width, height } = overlaySize(design, event.goals, lines);
-  const url = (key: string) => `${origin}/subathon/overlay?token=${key}${split ? '' : '&split=0'}`;
+  const url = (key: string) => `${origin}/events/overlay?token=${key}${split ? '' : '&split=0'}`;
   return (
     <section>
       <h2 className={heading}>Overlay links</h2>
       <p className="text-sm text-ink/70 leading-relaxed mb-3">
         Add as a Browser Source in OBS, about {width}×{height}. Turn off “Shutdown source when
-        not visible” on yours so it keeps counting in every scene. Links are new for each event.
+        not visible” on yours so it keeps counting in every scene. These links are for this event only.
       </p>
       <label className="flex items-center gap-2 mb-3 cursor-pointer text-sm">
         <input type="checkbox" checked={split} onChange={(e) => setSplit(e.target.checked)} />
@@ -375,7 +277,7 @@ function Adjust({ event, busy, run }: { event: SubathonEvent; busy: boolean; run
       toast.error('Enter a whole number of subs.');
       return;
     }
-    void run(() => api.adjust(channelId || null, sign * n));
+    void run(() => api.adjust(event.id, channelId || null, sign * n));
   };
   return (
     <section>
@@ -457,37 +359,6 @@ function Recent({ event }: { event: SubathonEvent }) {
           ))}
         </ul>
       )}
-    </section>
-  );
-}
-
-function PastEvents({ past, busy, run }: { past: PastSubathon[]; busy: boolean; run: Run }) {
-  const { confirm, confirmDialog } = useConfirm();
-  const remove = async (e: PastSubathon) => {
-    const yes = await confirm({
-      title: `Delete “${e.title}”?`,
-      description: 'Its counts and overlay links go with it. This can’t be undone.',
-      confirmText: 'Delete',
-      destructive: true,
-    });
-    if (yes) await run(() => api.deleteEvent(e.id));
-  };
-  return (
-    <section>
-      <h2 className={heading}>Past events</h2>
-      <ul className="divide-y divide-ink/15 border-y border-ink/15">
-        {past.map((e) => (
-          <li key={e.id} className="flex items-center gap-3 py-2">
-            <span className="flex-1 min-w-0 truncate">{e.title}</span>
-            <span className="font-mono text-xs text-ink/60">{new Date(e.endedAt).toLocaleDateString()}</span>
-            <span className="font-mono font-bold tabular-nums">{count(e.total)}</span>
-            <Button variant="outline" size="xs" disabled={busy} onClick={() => remove(e)}>
-              Delete
-            </Button>
-          </li>
-        ))}
-      </ul>
-      {confirmDialog}
     </section>
   );
 }

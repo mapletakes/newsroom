@@ -264,7 +264,7 @@ export function DeckMobile({
   raffleEnabled?: boolean;
   suspiciousLogEnabled?: boolean;
   raidsEnabled?: boolean;
-  /** Show the Subathon link: the module is on and this is the streamer. */
+  /** Show the Events link: the module is on and this is the streamer. */
   subathonEnabled?: boolean;
   /** Show the Stream Control link: the module is on and this person may use
    *  the panel. The Relay link is the streamer's alone (never curateOnly). */
@@ -368,7 +368,7 @@ export function DeckMobile({
                 <DropdownMenuItem asChild><Link href="/raids">Raids</Link></DropdownMenuItem>
               )}
               {subathonEnabled && (
-                <DropdownMenuItem asChild><Link href="/subathon">Subathon</Link></DropdownMenuItem>
+                <DropdownMenuItem asChild><Link href="/events">Events</Link></DropdownMenuItem>
               )}
               {streamControlEnabled && (
                 <DropdownMenuItem asChild><Link href="/stream-control">Stream Control</Link></DropdownMenuItem>

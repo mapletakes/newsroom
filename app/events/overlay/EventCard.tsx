@@ -13,7 +13,7 @@ import { useGoogleFonts } from '@/lib/use-google-fonts';
 const count = (n: number) => n.toLocaleString('en-US');
 
 /** The overlay itself, also the design editor's preview. */
-export function SubathonCard({
+export function EventCard({
   title,
   goals,
   total,

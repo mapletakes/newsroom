@@ -1,4 +1,4 @@
-// How the subathon overlay looks. Separate from the main overlay's theme: it
+// How an event's overlay looks. Separate from the main overlay's theme: it
 // starts out matching that one, until the streamer saves a design here.
 
 import {
@@ -49,7 +49,7 @@ const fromOverlayColors = (c: OverlayColors): SubathonDesign['colors'] => ({
 
 export const presetColors = (preset: string) => fromOverlayColors(paletteToOverlayColors(PALETTES[preset]));
 
-/** What a stream gets before it saves a design: its main overlay's look. */
+/** What an event gets before a design is saved for it: its main overlay's look. */
 export function defaultDesign(theme: OverlayTheme): SubathonDesign {
   return {
     colors: fromOverlayColors(resolveOverlayColors(theme)),

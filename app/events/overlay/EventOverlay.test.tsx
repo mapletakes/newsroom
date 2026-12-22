@@ -6,7 +6,7 @@ vi.mock('@/lib/use-subathon-reader', () => ({ useSubathonReader: reader }));
 
 import { defaultDesign } from '@/lib/subathon-design';
 import { DEFAULT_OVERLAY_THEME } from '@/lib/theme';
-import { SubathonOverlay } from './SubathonOverlay';
+import { EventOverlay } from './EventOverlay';
 
 const STATE = {
   eventId: 'e1', title: 'Charity stream', goals: [{ label: 'Karaoke', total: 1000 }, { label: 'Hot wings', total: 1500 }], status: 'live', total: 1234, design: defaultDesign(DEFAULT_OVERLAY_THEME), canCount: false,
@@ -21,10 +21,10 @@ afterEach(() => {
   reader.mockClear();
 });
 
-describe('SubathonOverlay', () => {
+describe('EventOverlay', () => {
   it('shows the total, goals and split, and does not count on a shared link', async () => {
     answer(STATE);
-    render(<SubathonOverlay token="t" showSplit />);
+    render(<EventOverlay token="t" showSplit />);
     expect(await screen.findByText('1,234')).toBeTruthy();
     expect(screen.getByText('/ 1,500 subs')).toBeTruthy();
     expect(screen.getAllByRole('progressbar').map((b) => b.getAttribute('aria-valuenow'))).toEqual(['100', '46']);
@@ -36,13 +36,13 @@ describe('SubathonOverlay', () => {
 
   it('counts on the private link until the event ends', async () => {
     answer({ ...STATE, canCount: true });
-    render(<SubathonOverlay token="t" showSplit={false} />);
+    render(<EventOverlay token="t" showSplit={false} />);
     await screen.findByText('1,234');
     expect(screen.queryByText('Two')).toBeNull();
     expect(reader).toHaveBeenLastCalledWith(expect.objectContaining({ token: 't', eventId: 'e1' }));
     cleanup();
     answer({ ...STATE, canCount: true, status: 'ended' });
-    render(<SubathonOverlay token="t" showSplit />);
+    render(<EventOverlay token="t" showSplit />);
     await screen.findByText('1,234');
     expect(reader).toHaveBeenLastCalledWith(null);
   });
@@ -54,7 +54,7 @@ describe('SubathonOverlay', () => {
       goals: [{ ...STATE.goals[0], image: id }, STATE.goals[1]],
       design: { ...STATE.design, showTitle: false, showTotal: false, opacity: 0, corners: 8 },
     });
-    const { container } = render(<SubathonOverlay token="t" showSplit />);
+    const { container } = render(<EventOverlay token="t" showSplit />);
     await screen.findByText('Hot wings');
     expect(screen.queryByText('Charity stream')).toBeNull();
     expect(screen.queryByText('1,234')).toBeNull();
@@ -66,7 +66,7 @@ describe('SubathonOverlay', () => {
 
   it('says so when the link is dead', async () => {
     answer({ error: 'invalid token' }, 401);
-    render(<SubathonOverlay token="t" showSplit />);
+    render(<EventOverlay token="t" showSplit />);
     expect(await screen.findByText(/doesn’t work anymore/)).toBeTruthy();
   });
 });

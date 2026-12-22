@@ -4,10 +4,14 @@ import { NextResponse } from 'next/server';
 import { broadcastSubathonChange } from './realtime';
 import { getApprovedSession, type Session } from './session';
 import { canRunSubathon, SubathonError } from './subathon';
+import { UUID } from './subathon-shared';
 import { supabaseAdmin } from './supabase';
 
 export const reply = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store, must-revalidate', ...headers } });
+
+/** Which event a request is about, or null if it doesn't say. */
+export const cleanEventId = (v: unknown): string | null => (typeof v === 'string' && UUID.test(v) ? v : null);
 
 type Guarded =
   | { ok: true; session: Session; sb: ReturnType<typeof supabaseAdmin> }
@@ -23,7 +27,7 @@ export async function requireSubathon(): Promise<Guarded> {
 
 const STATUS: Record<SubathonError['code'], number> = {
   'not-found': 404,
-  'event-open': 409,
+  'too-many-events': 409,
   'wrong-state': 409,
   'no-such-user': 404,
   'too-many-channels': 409,
@@ -36,8 +40,9 @@ const STATUS: Record<SubathonError['code'], number> = {
  *  then tells open overlays and maps failures to answers. */
 export async function subathonEdit(run: () => Promise<string>): Promise<NextResponse> {
   try {
-    await broadcastSubathonChange(await run());
-    return reply({ ok: true });
+    const id = await run();
+    await broadcastSubathonChange(id);
+    return reply({ ok: true, id });
   } catch (err) {
     if (err instanceof SubathonError) return reply({ error: err.code, detail: err.detail }, STATUS[err.code]);
     console.error('subathon: edit failed:', err);

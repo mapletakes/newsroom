@@ -1,4 +1,4 @@
-// Subathon counter: types, limits and the chat-notice parser, shared by the
+// Events (first built as the subathon counter, hence the names): types, limits and the chat-notice parser, shared by the
 // readers (browser) and the API routes. No server imports.
 
 import type { SubathonDesign } from './subathon-design';
@@ -6,6 +6,8 @@ import type { SubathonDesign } from './subathon-design';
 /** Twitch lets one connection join 20 chats per 10 seconds; staying within
  *  that keeps joining to a single burst. */
 export const MAX_SUBATHON_CHANNELS = 20;
+/** Per stream, ended ones included. */
+export const MAX_EVENTS = 100;
 export const MAX_REPORT_SUBS = 200;
 export const MAX_ADJUSTMENT = 100_000;
 export const MAX_GOAL = 1_000_000;
@@ -132,7 +134,7 @@ export type SubathonEntry = {
   at: string;
 };
 
-/** What the streamer's control page works from. */
+/** An event as its own page shows it. */
 export type SubathonEvent = {
   id: string;
   title: string;
@@ -148,11 +150,21 @@ export type SubathonEvent = {
   viewKey: string;
 };
 
-export type PastSubathon = { id: string; title: string; startedAt: string | null; endedAt: string; total: number };
+/** An event in the list. */
+export type SubathonSummary = {
+  id: string;
+  title: string;
+  status: SubathonStatus;
+  createdAt: string;
+  endedAt: string | null;
+  total: number;
+  channelCount: number;
+  /** A reader reported being in every channel's chat recently. */
+  beingRead: boolean;
+};
 
 export type SubathonState = {
-  event: SubathonEvent | null;
-  past: PastSubathon[];
+  event: SubathonEvent;
   /** The overlay's design now, and the one it goes back to on reset. */
   design: SubathonDesign;
   defaultDesign: SubathonDesign;

@@ -1,8 +1,8 @@
 import { NextRequest } from 'next/server';
 import { cleanTwitchLogin } from '@/lib/raids-shared';
-import { createEvent, deleteEvent, getSubathonState, updateEvent, type EventChange } from '@/lib/subathon';
-import { reply, requireSubathon, subathonEdit } from '@/lib/subathon-http';
-import { cleanGoals, MAX_SUBATHON_CHANNELS, MAX_TITLE_CHARS, UUID } from '@/lib/subathon-shared';
+import { createEvent, deleteEvent, getEventState, SubathonError, updateEvent, type EventChange } from '@/lib/subathon';
+import { cleanEventId, reply, requireSubathon, subathonEdit } from '@/lib/subathon-http';
+import { cleanGoals, MAX_SUBATHON_CHANNELS, MAX_TITLE_CHARS } from '@/lib/subathon-shared';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,13 +11,16 @@ function cleanTitle(v: unknown): string | null {
   return s && s.length <= MAX_TITLE_CHARS ? s : null;
 }
 
-// The streamer's control page: the current event, its totals, past events.
-export async function GET() {
+// One event, for its page. /api/subathon/list has all of them.
+export async function GET(req: NextRequest) {
   const guard = await requireSubathon();
   if (!guard.ok) return guard.response;
+  const id = cleanEventId(req.nextUrl.searchParams.get('id'));
+  if (!id) return reply({ error: 'bad-request' }, 400);
   try {
-    return reply(await getSubathonState(guard.sb, guard.session.streamId));
+    return reply(await getEventState(guard.sb, guard.session.streamId, id));
   } catch (err) {
+    if (err instanceof SubathonError) return reply({ error: err.code }, 404);
     console.error('subathon: load failed:', err);
     return reply({ error: 'failed' }, 500);
   }
@@ -46,6 +49,8 @@ export async function PATCH(req: NextRequest) {
   const guard = await requireSubathon();
   if (!guard.ok) return guard.response;
   const body = await req.json().catch(() => null);
+  const eventId = cleanEventId(body?.eventId);
+  if (!eventId) return reply({ error: 'bad-request' }, 400);
   const change: EventChange = {};
   if (body?.action !== undefined) {
     if (!['start', 'stop', 'reopen'].includes(body.action)) return reply({ error: 'bad-request' }, 400);
@@ -62,13 +67,13 @@ export async function PATCH(req: NextRequest) {
     change.goals = goals;
   }
   if (Object.keys(change).length === 0) return reply({ error: 'bad-request' }, 400);
-  return subathonEdit(() => updateEvent(guard.sb, guard.session.streamId, change));
+  return subathonEdit(() => updateEvent(guard.sb, guard.session.streamId, eventId, change));
 }
 
 export async function DELETE(req: NextRequest) {
   const guard = await requireSubathon();
   if (!guard.ok) return guard.response;
-  const id = req.nextUrl.searchParams.get('id') ?? '';
-  if (!UUID.test(id)) return reply({ error: 'bad-request' }, 400);
+  const id = cleanEventId(req.nextUrl.searchParams.get('id'));
+  if (!id) return reply({ error: 'bad-request' }, 400);
   return subathonEdit(() => deleteEvent(guard.sb, guard.session.streamId, id));
 }

@@ -35,7 +35,7 @@ export const CHANNEL_MODULES = [
   { key: 'suspicious_log_enabled', label: 'Suspicious log', blurb: 'Keeps messages from users flagged as suspicious' },
   { key: 'raids_enabled', label: 'Raids', blurb: 'Log of raids in and out, for the streamer and mods' },
   { key: 'stream_control_enabled', label: 'Stream control', blurb: 'Permitted mods switch Streamlabs scenes and show/hide sources' },
-  { key: 'subathon_enabled', label: 'Subathon', blurb: 'Combined sub and gift-sub counter across several channels' },
+  { key: 'subathon_enabled', label: 'Events', blurb: 'Combined sub and gift-sub counters across several channels, for subathons and other events' },
 ] as const;
 
 export type ChannelModuleKey = (typeof CHANNEL_MODULES)[number]['key'];

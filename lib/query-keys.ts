@@ -43,8 +43,9 @@ export const queryKeys = {
   // realtime ping refreshes whichever tab is open).
   raids: (filter?: string, tag?: string | null) =>
     filter === undefined ? (['raids'] as const) : (['raids', filter, tag ?? 'any'] as const),
-  // The subathon control page: current event, totals, past events.
+  // The events list, and one event's page. Refreshing the first refreshes both.
   subathon: () => ['subathon'] as const,
+  subathonEvent: (id: string) => ['subathon', id] as const,
   // The raid channel directory and the channel's tag list.
   raidDirectory: () => ['raid-directory'] as const,
   // Live candidates for the raid picker, per tag set and cooldown.
