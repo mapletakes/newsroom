@@ -263,3 +263,9 @@ html, body {
 .live-dot {
   animation: pulse-dot 1.4s ease-in-out infinite;
 }
+
+/* The event overlay's glowing bar (app/events/overlay/BarEffect.tsx). */
+@keyframes bar-glow {
+  from { opacity: 0.35; }
+  to { opacity: 1; }
+}

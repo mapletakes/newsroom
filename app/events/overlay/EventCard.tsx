@@ -1,6 +1,8 @@
 'use client';
 
+import { useState } from 'react';
 import {
+  barRise,
   cardMaxWidth,
   cardStyle,
   designFonts,
@@ -9,6 +11,7 @@ import {
 } from '@/lib/subathon-design';
 import { goalImageSrc, goalProgress, nextGoal, type SubathonChannel, type SubathonGoal } from '@/lib/subathon-shared';
 import { useGoogleFonts } from '@/lib/use-google-fonts';
+import { BarEffect } from './BarEffect';
 
 const count = (n: number) => n.toLocaleString('en-US');
 
@@ -32,6 +35,10 @@ export function EventCard({
   const next = nextGoal(goals, total);
   const progress = goalProgress(goals, total);
   const pictures = goals.some((g) => g.image);
+  const animated = design.barStyle !== 'plain';
+  // Until the animation draws the fill, or if it can't, the plain one shows.
+  const [running, setRunning] = useState(false);
+  const plainFill = design.barStyle !== 'glow' && !running;
   const barCorner = Math.min(design.corners, design.barHeight / 2);
 
   return (
@@ -58,58 +65,78 @@ export function EventCard({
       {goals.length > 0 && (
         // Equal stretches rather than to scale: close goals keep room for
         // their labels.
-        <ol className="flex mt-2" aria-label="Goals">
-          {goals.map((g, i) => {
-            const reached = total >= g.total;
-            return (
-              <li key={g.total} className="flex-1 min-w-0">
-                {pictures && (
-                  <div className="flex justify-end mb-1.5" style={{ height: GOAL_IMAGE_PX }}>
-                    {g.image && (
-                      // eslint-disable-next-line @next/next/no-img-element -- already small, and OBS shows it at one size
-                      <img
-                        src={goalImageSrc(g.image)}
-                        alt=""
-                        width={GOAL_IMAGE_PX}
-                        height={GOAL_IMAGE_PX}
-                        className="max-w-full object-contain"
+        <div className="relative isolate mt-2">
+          {animated && (
+            // As tall as what's above the labels, so its bottom is the bar's.
+            <div
+              className="absolute inset-x-0 top-0 -z-10"
+              style={{ height: (pictures ? GOAL_IMAGE_PX + 6 : 0) + barRise(design) + design.barHeight }}
+            >
+              <BarEffect
+                design={design}
+                // The goals' stretches are equal, so their average is the whole.
+                fill={progress.reduce((sum, p) => sum + p, 0) / goals.length / 100}
+                corner={barCorner}
+                onRunning={setRunning}
+              />
+            </div>
+          )}
+          <ol className="flex" aria-label="Goals">
+            {goals.map((g, i) => {
+              const reached = total >= g.total;
+              return (
+                <li key={g.total} className="flex-1 min-w-0">
+                  {pictures && (
+                    <div className="flex justify-end mb-1.5" style={{ height: GOAL_IMAGE_PX }}>
+                      {g.image && (
+                        // eslint-disable-next-line @next/next/no-img-element -- already small, and OBS shows it at one size
+                        <img
+                          src={goalImageSrc(g.image)}
+                          alt=""
+                          width={GOAL_IMAGE_PX}
+                          height={GOAL_IMAGE_PX}
+                          className="max-w-full object-contain"
+                        />
+                      )}
+                    </div>
+                  )}
+                  <div
+                    role="progressbar"
+                    aria-valuenow={Math.floor(progress[i])}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-label={`Progress to ${g.label}`}
+                    className={`border overflow-hidden ${i > 0 ? 'border-l-0' : ''}`}
+                    style={{
+                      height: design.barHeight,
+                      borderColor: colors.border,
+                      background: animated ? undefined : colors.barEmpty,
+                      marginTop: barRise(design),
+                      borderTopLeftRadius: i === 0 ? barCorner : 0,
+                      borderBottomLeftRadius: i === 0 ? barCorner : 0,
+                      borderTopRightRadius: i === goals.length - 1 ? barCorner : 0,
+                      borderBottomRightRadius: i === goals.length - 1 ? barCorner : 0,
+                    }}
+                  >
+                    {plainFill && (
+                      <div
+                        className="h-full transition-[width] duration-700"
+                        style={{ width: `${progress[i]}%`, background: colors.barFill }}
                       />
                     )}
                   </div>
-                )}
-                <div
-                  role="progressbar"
-                  aria-valuenow={Math.floor(progress[i])}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-label={`Progress to ${g.label}`}
-                  className={`border overflow-hidden ${i > 0 ? 'border-l-0' : ''}`}
-                  style={{
-                    height: design.barHeight,
-                    borderColor: colors.border,
-                    background: colors.barEmpty,
-                    borderTopLeftRadius: i === 0 ? barCorner : 0,
-                    borderBottomLeftRadius: i === 0 ? barCorner : 0,
-                    borderTopRightRadius: i === goals.length - 1 ? barCorner : 0,
-                    borderBottomRightRadius: i === goals.length - 1 ? barCorner : 0,
-                  }}
-                >
-                  <div
-                    className="h-full transition-[width] duration-700"
-                    style={{ width: `${progress[i]}%`, background: colors.barFill }}
-                  />
-                </div>
-                <div className={`ov-mono pl-2 pt-1 text-right leading-tight ${g === next ? '' : 'opacity-70'}`}>
-                  <div className="text-[15px] font-bold tabular-nums">
-                    {reached && <span aria-label="Reached">✓ </span>}
-                    {count(g.total)}
+                  <div className={`ov-mono pl-2 pt-1 text-right leading-tight ${g === next ? '' : 'opacity-70'}`}>
+                    <div className="text-[15px] font-bold tabular-nums">
+                      {reached && <span aria-label="Reached">✓ </span>}
+                      {count(g.total)}
+                    </div>
+                    <div className="text-[13px] break-words">{g.label}</div>
                   </div>
-                  <div className="text-[13px] break-words">{g.label}</div>
-                </div>
-              </li>
-            );
-          })}
-        </ol>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
       )}
       {channels.length > 1 && (
         <ul className="mt-3 space-y-0.5">

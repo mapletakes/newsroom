@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 
 const reader = vi.hoisted(() => vi.fn(() => ({ joined: [], reporting: true })));
 vi.mock('@/lib/use-subathon-reader', () => ({ useSubathonReader: reader }));
 
-import { defaultDesign } from '@/lib/subathon-design';
+const mount = vi.hoisted(() => vi.fn());
+vi.mock('@paper-design/shaders', () => ({ ShaderMount: mount }));
+
+import { defaultDesign, withBarStyle } from '@/lib/subathon-design';
 import { DEFAULT_OVERLAY_THEME } from '@/lib/theme';
 import { EventOverlay } from './EventOverlay';
 
@@ -62,6 +65,35 @@ describe('EventOverlay', () => {
     const card = container.firstElementChild as HTMLElement;
     expect(card.style.borderRadius).toBe('8px');
     expect(card.style.boxShadow).toBe('');
+  });
+
+  it('swaps the plain fill for the animation only once that runs', async () => {
+    const plain = () => screen.getAllByRole('progressbar').filter((b) => b.firstElementChild).length;
+    const flames = { ...STATE, design: withBarStyle(STATE.design, 'flames', STATE.design) };
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mount.mockImplementation(function () {
+      throw new Error('no WebGL');
+    });
+    answer(flames);
+    render(<EventOverlay token="t" showSplit />);
+    await vi.waitFor(() => expect(console.warn).toHaveBeenCalled());
+    expect(plain()).toBe(2);
+    cleanup();
+
+    const canvas = document.createElement('canvas');
+    const dispose = vi.fn();
+    mount.mockImplementation(function () {
+      return { canvasElement: canvas, setUniforms: vi.fn(), setFrame: vi.fn(), dispose };
+    });
+    answer(flames);
+    render(<EventOverlay token="t" showSplit />);
+    await vi.waitFor(() => expect(plain()).toBe(0));
+    // One goal reached and 46.8% of the way to the second of two.
+    expect(mount.mock.lastCall?.[2]).toMatchObject({ u_fill: expect.closeTo(0.734, 3) });
+    act(() => void canvas.dispatchEvent(new Event('webglcontextlost')));
+    expect(plain()).toBe(2);
+    cleanup();
+    expect(dispose).toHaveBeenCalled();
   });
 
   it('says so when the link is dead', async () => {

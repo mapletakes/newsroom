@@ -15,8 +15,11 @@ import {
   type OverlayTheme,
 } from './theme';
 
-export const DESIGN_COLORS = ['background', 'text', 'title', 'border', 'barFill', 'barEmpty'] as const;
+export const DESIGN_COLORS = ['background', 'text', 'title', 'border', 'barFill', 'barAccent', 'barEmpty'] as const;
 export type DesignColor = (typeof DESIGN_COLORS)[number];
+
+export const BAR_STYLES = ['plain', 'glow', 'flames', 'water', 'ice'] as const;
+export type BarStyle = (typeof BAR_STYLES)[number];
 
 /** Sliders: the lowest, highest and starting value of each. */
 export const DESIGN_RANGES = {
@@ -25,12 +28,16 @@ export const DESIGN_RANGES = {
   corners: { min: 0, max: 32, start: 0 },
   borderWidth: { min: 0, max: 8, start: 2 },
   barHeight: { min: 6, max: 40, start: 12 },
+  /** The animated bars' strength and speed, percent. */
+  barIntensity: { min: 10, max: 100, start: 60 },
+  barSpeed: { min: 20, max: 200, start: 100 },
 } as const;
 export type DesignRange = keyof typeof DESIGN_RANGES;
 
 export type SubathonDesign = {
   colors: Record<DesignColor, string>;
   fonts: Partial<Record<'display' | 'mono', string>>;
+  barStyle: BarStyle;
   shadow: boolean;
   /** Outlines the text in the background colour, for see-through cards. */
   outline: boolean;
@@ -44,16 +51,16 @@ const fromOverlayColors = (c: OverlayColors): SubathonDesign['colors'] => ({
   title: c.accent,
   border: c.border,
   barFill: c.accent,
+  barAccent: blend(c.accent, '#ffffff', 0.5),
   barEmpty: blend(c.cardBg, c.cardText, 0.08),
 });
-
-export const presetColors = (preset: string) => fromOverlayColors(paletteToOverlayColors(PALETTES[preset]));
 
 /** What an event gets before a design is saved for it: its main overlay's look. */
 export function defaultDesign(theme: OverlayTheme): SubathonDesign {
   return {
     colors: fromOverlayColors(resolveOverlayColors(theme)),
     fonts: theme.fonts,
+    barStyle: 'plain',
     shadow: !theme.flat,
     outline: false,
     showTitle: true,
@@ -62,6 +69,8 @@ export function defaultDesign(theme: OverlayTheme): SubathonDesign {
     corners: DESIGN_RANGES.corners.start,
     borderWidth: DESIGN_RANGES.borderWidth.start,
     barHeight: DESIGN_RANGES.barHeight.start,
+    barIntensity: DESIGN_RANGES.barIntensity.start,
+    barSpeed: DESIGN_RANGES.barSpeed.start,
   };
 }
 
@@ -85,6 +94,7 @@ export function cleanDesign(raw: unknown, fallback: SubathonDesign): SubathonDes
       DESIGN_COLORS.map((k) => [k, normalizeHex(colors[k]) ?? fallback.colors[k]]),
     ) as SubathonDesign['colors'],
     fonts: { ...(display ? { display } : {}), ...(mono ? { mono } : {}) },
+    barStyle: BAR_STYLES.find((s) => s === o.barStyle) ?? fallback.barStyle,
     shadow: flag('shadow'),
     outline: flag('outline'),
     showTitle: flag('showTitle'),
@@ -93,6 +103,8 @@ export function cleanDesign(raw: unknown, fallback: SubathonDesign): SubathonDes
     corners: range('corners'),
     borderWidth: range('borderWidth'),
     barHeight: range('barHeight'),
+    barIntensity: range('barIntensity'),
+    barSpeed: range('barSpeed'),
   };
 }
 
@@ -121,6 +133,40 @@ export function cardStyle(d: SubathonDesign): Record<string, string | undefined>
   };
 }
 
+/** Colors that make each of these look like what it is. */
+const STYLE_COLORS: Partial<Record<BarStyle, { barFill: string; barAccent: string }>> = {
+  flames: { barFill: '#e8431a', barAccent: '#ffd34d' },
+  water: { barFill: '#1f7fd6', barAccent: '#c4edff' },
+  ice: { barFill: '#74c0ea', barAccent: '#f4fcff' },
+};
+/** Thinner than this, the moving detail doesn't show. */
+const STYLE_MIN_HEIGHT = 22;
+
+/** Switches bar style, with starting colors and thickness that suit it. Going
+ *  back to a plain or glowing bar also goes back to `normal`'s bar colors. */
+export function withBarStyle(d: SubathonDesign, barStyle: BarStyle, normal: SubathonDesign): SubathonDesign {
+  if (barStyle === d.barStyle) return d;
+  const own = STYLE_COLORS[barStyle];
+  const { barFill, barAccent } = own ?? (STYLE_COLORS[d.barStyle] ? normal : d).colors;
+  return {
+    ...d,
+    barStyle,
+    barHeight: own ? Math.max(d.barHeight, STYLE_MIN_HEIGHT) : d.barHeight,
+    colors: { ...d.colors, barFill, barAccent },
+  };
+}
+
+/** Switches every color to a preset's, except that fire, water and ice keep
+ *  their own. */
+export function withPreset(d: SubathonDesign, preset: string): SubathonDesign {
+  const colors = fromOverlayColors(paletteToOverlayColors(PALETTES[preset]));
+  const { barFill, barAccent } = STYLE_COLORS[d.barStyle] ? d.colors : colors;
+  return { ...d, colors: { ...colors, barFill, barAccent } };
+}
+
+/** Room kept above the bar for flames. */
+export const barRise = (d: SubathonDesign) => (d.barStyle === 'flames' ? 16 + Math.round(d.barIntensity * 0.24) : 0);
+
 export const GOAL_IMAGE_PX = 64;
 
 /** Widens the card so every goal has room for its label. */
@@ -138,7 +184,7 @@ export function overlaySize(
   if (!d.showTotal) height -= 64;
   if (lines > 0) height += 10 + lines * 26;
   // The bar, then a total and up to three lines of label.
-  if (goals.length > 0) height += 78 + d.barHeight;
+  if (goals.length > 0) height += 78 + d.barHeight + barRise(d);
   if (goals.some((g) => g.image)) height += GOAL_IMAGE_PX + 6;
   return { width: cardMaxWidth(goals.length) + 20, height };
 }
