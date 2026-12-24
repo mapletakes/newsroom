@@ -67,6 +67,14 @@ describe('EventOverlay', () => {
     expect(card.style.boxShadow).toBe('');
   });
 
+  it('shows the logo', async () => {
+    const id = '0b5e54a4-0000-4000-8000-000000000002';
+    answer({ ...STATE, design: { ...STATE.design, logo: id } });
+    const { container } = render(<EventOverlay token="t" showSplit />);
+    await screen.findByText('1,234');
+    expect([...container.querySelectorAll('img')].map((i) => i.getAttribute('src'))).toEqual([`/api/subathon/image/${id}`]);
+  });
+
   it('swaps the plain fill for the animation only once that runs', async () => {
     const plain = () => screen.getAllByRole('progressbar').filter((b) => b.firstElementChild).length;
     const flames = { ...STATE, design: withBarStyle(STATE.design, 'flames', STATE.design) };

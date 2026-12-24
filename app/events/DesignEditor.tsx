@@ -7,6 +7,7 @@ import {
   BAR_STYLES,
   DESIGN_COLORS,
   DESIGN_RANGES,
+  LOGO_SIDES,
   withBarStyle,
   withPreset,
   type BarStyle,
@@ -14,9 +15,10 @@ import {
   type DesignRange,
   type SubathonDesign,
 } from '@/lib/subathon-design';
-import type { SubathonEvent, SubathonGoal } from '@/lib/subathon-shared';
+import { LOGO_SAVED_PX, type SubathonEvent, type SubathonGoal } from '@/lib/subathon-shared';
 import { PALETTE_META } from '@/lib/theme';
 import { EventCard } from './overlay/EventCard';
+import { PicturePicker } from './PicturePicker';
 import { heading, type Run } from './shared-ui';
 import * as api from './events-api';
 
@@ -63,6 +65,9 @@ const SAMPLE_GOALS: SubathonGoal[] = [
   { label: 'Third goal', total: 250 },
 ];
 
+/** The logo stays when a design goes back to matching the main overlay. */
+const withoutLogo = (d: SubathonDesign) => JSON.stringify({ ...d, logo: undefined, logoSide: undefined });
+
 /** A see-through card shows what's behind it, so the preview sits on both a
  *  light and a dark area. */
 const PREVIEW_BACKDROP = 'linear-gradient(100deg, #3a4a5e 0 45%, #b9c3cc 45% 100%)';
@@ -108,6 +113,36 @@ export function Design({
 
       <div className="border border-ink/20 p-2 mb-4 overflow-x-auto" style={{ background: PREVIEW_BACKDROP }}>
         <EventCard title={event.title} goals={goals} total={total} channels={event.channels} design={d} />
+      </div>
+
+      <div className="flex items-start gap-3 mb-4">
+        <PicturePicker
+          label="Logo"
+          image={d.logo}
+          size={LOGO_SAVED_PX}
+          onChange={(logo) => change({ logo })}
+        />
+        <div className="min-w-0 space-y-2">
+          <p className="text-sm text-ink/70 leading-relaxed">
+            Optional logo, shown at 128×128 beside the count. It makes the overlay bigger, so check the size
+            under “Overlay links” after saving.
+          </p>
+          {d.logo && (
+            <div className="flex items-center gap-2" role="group" aria-label="Logo side">
+              {LOGO_SIDES.map((side) => (
+                <Button
+                  key={side}
+                  variant={d.logoSide === side ? 'default' : 'outline'}
+                  size="xs"
+                  aria-pressed={d.logoSide === side}
+                  onClick={() => change({ logoSide: side })}
+                >
+                  {side === 'left' ? 'Left' : 'Right'}
+                </Button>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-2 mb-3" role="group" aria-label="Bar style">
@@ -208,7 +243,7 @@ export function Design({
             Undo changes
           </Button>
         )}
-        {!draft && JSON.stringify(design) !== JSON.stringify(defaultDesign) && (
+        {!draft && withoutLogo(design) !== withoutLogo(defaultDesign) && (
           <Button size="sm" variant="outline" disabled={busy} onClick={() => save(null)}>
             Match my main overlay
           </Button>

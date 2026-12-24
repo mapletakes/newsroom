@@ -1,6 +1,7 @@
 // How an event's overlay looks. Separate from the main overlay's theme: it
 // starts out matching that one, until the streamer saves a design here.
 
+import { isImageRef } from './subathon-shared';
 import {
   blend,
   DEFAULT_FONTS,
@@ -20,6 +21,9 @@ export type DesignColor = (typeof DESIGN_COLORS)[number];
 
 export const BAR_STYLES = ['plain', 'glow', 'flames', 'water', 'ice'] as const;
 export type BarStyle = (typeof BAR_STYLES)[number];
+
+export const LOGO_SIDES = ['left', 'right'] as const;
+export type LogoSide = (typeof LOGO_SIDES)[number];
 
 /** Sliders: the lowest, highest and starting value of each. */
 export const DESIGN_RANGES = {
@@ -43,6 +47,10 @@ export type SubathonDesign = {
   outline: boolean;
   showTitle: boolean;
   showTotal: boolean;
+  /** Beside everything else. A saved picture's id or, on its way to the
+   *  server, a PNG data URL. */
+  logo?: string;
+  logoSide: LogoSide;
 } & Record<DesignRange, number>;
 
 const fromOverlayColors = (c: OverlayColors): SubathonDesign['colors'] => ({
@@ -65,6 +73,7 @@ export function defaultDesign(theme: OverlayTheme): SubathonDesign {
     outline: false,
     showTitle: true,
     showTotal: true,
+    logoSide: 'left',
     opacity: DESIGN_RANGES.opacity.start,
     corners: DESIGN_RANGES.corners.start,
     borderWidth: DESIGN_RANGES.borderWidth.start,
@@ -89,16 +98,20 @@ export function cleanDesign(raw: unknown, fallback: SubathonDesign): SubathonDes
   };
   const display = sanitizeFontFamily(fonts.display);
   const mono = sanitizeFontFamily(fonts.mono);
+  const logo = typeof o.logo === 'string' && isImageRef(o.logo) ? o.logo : undefined;
   return {
     colors: Object.fromEntries(
       DESIGN_COLORS.map((k) => [k, normalizeHex(colors[k]) ?? fallback.colors[k]]),
     ) as SubathonDesign['colors'],
-    fonts: { ...(display ? { display } : {}), ...(mono ? { mono } : {}) },
+    // A font missing from a saved set means the usual one, not the fallback's.
+    fonts: o.fonts ? { ...(display ? { display } : {}), ...(mono ? { mono } : {}) } : fallback.fonts,
     barStyle: BAR_STYLES.find((s) => s === o.barStyle) ?? fallback.barStyle,
     shadow: flag('shadow'),
     outline: flag('outline'),
     showTitle: flag('showTitle'),
     showTotal: flag('showTotal'),
+    ...(logo ? { logo } : {}),
+    logoSide: LOGO_SIDES.find((s) => s === o.logoSide) ?? fallback.logoSide,
     opacity: range('opacity'),
     corners: range('corners'),
     borderWidth: range('borderWidth'),
@@ -168,9 +181,13 @@ export function withPreset(d: SubathonDesign, preset: string): SubathonDesign {
 export const barRise = (d: SubathonDesign) => (d.barStyle === 'flames' ? 16 + Math.round(d.barIntensity * 0.24) : 0);
 
 export const GOAL_IMAGE_PX = 64;
+export const LOGO_PX = 128;
+/** Between the logo and the rest. */
+export const LOGO_GAP = 16;
 
-/** Widens the card so every goal has room for its label. */
-export const cardMaxWidth = (goals: number) => Math.max(480, goals * 120);
+/** Widens the card so every goal has room for its label, and for the logo. */
+export const cardMaxWidth = (d: SubathonDesign, goals: number) =>
+  Math.max(480, goals * 120) + (d.logo ? LOGO_PX + LOGO_GAP : 0);
 
 /** The size to give the OBS source, with a little room to spare. */
 export function overlaySize(
@@ -186,5 +203,6 @@ export function overlaySize(
   // The bar, then a total and up to three lines of label.
   if (goals.length > 0) height += 78 + d.barHeight + barRise(d);
   if (goals.some((g) => g.image)) height += GOAL_IMAGE_PX + 6;
-  return { width: cardMaxWidth(goals.length) + 20, height };
+  if (d.logo) height = Math.max(height, LOGO_PX + 52 + 2 * d.borderWidth);
+  return { width: cardMaxWidth(d, goals.length) + 20, height };
 }

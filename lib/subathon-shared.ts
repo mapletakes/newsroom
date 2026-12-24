@@ -14,9 +14,10 @@ export const MAX_GOAL = 1_000_000;
 /** As many labels as fit side by side under the overlay's bar. */
 export const MAX_GOALS = 10;
 export const MAX_GOAL_LABEL_CHARS = 30;
-/** Pictures are sent as 128px PNGs: twice the size shown, to stay sharp. */
+/** Pictures are sent as PNGs twice the size shown, to stay sharp. */
 export const GOAL_IMAGE_SAVED_PX = 128;
-export const MAX_GOAL_IMAGE_BASE64 = 140_000;
+export const LOGO_SAVED_PX = 256;
+export const MAX_IMAGE_BASE64 = 140_000;
 
 export const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export const MAX_TITLE_CHARS = 80;
@@ -69,13 +70,14 @@ const PNG_URL = 'data:image/png;base64,';
 export const newImageData = (image: string): string | null =>
   image.startsWith(PNG_URL) ? image.slice(PNG_URL.length) : null;
 
-function isGoalImage(v: string): boolean {
+/** Whether this names a saved picture, or is a new one small enough to save. */
+export function isImageRef(v: string): boolean {
   const data = newImageData(v);
   if (data === null) return UUID.test(v);
-  return data.length <= MAX_GOAL_IMAGE_BASE64 && /^[A-Za-z0-9+/]+={0,2}$/.test(data);
+  return data.length <= MAX_IMAGE_BASE64 && /^[A-Za-z0-9+/]+={0,2}$/.test(data);
 }
 
-export const goalImageSrc = (image: string) =>
+export const imageSrc = (image: string) =>
   newImageData(image) === null ? `/api/subathon/image/${image}` : image;
 
 /** Goals as typed or sent, tidied and sorted; null if any isn't valid. */
@@ -88,7 +90,7 @@ export function cleanGoals(raw: unknown): SubathonGoal[] | null {
     if (!label || label.length > MAX_GOAL_LABEL_CHARS) return null;
     if (!Number.isInteger(total) || total < 1 || total > MAX_GOAL) return null;
     const image = g.image ?? undefined;
-    if (image !== undefined && !(typeof image === 'string' && isGoalImage(image))) return null;
+    if (image !== undefined && !(typeof image === 'string' && isImageRef(image))) return null;
     goals.push({ label, total, ...(image ? { image } : {}) });
   }
   if (new Set(goals.map((g) => g.total)).size !== goals.length) return null;

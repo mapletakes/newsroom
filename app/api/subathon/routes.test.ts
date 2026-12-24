@@ -152,11 +152,13 @@ describe('controls', () => {
   };
   const KEPT = '0b5e54a4-0000-4000-8000-000000000001';
   const OLD = '0b5e54a4-0000-4000-8000-000000000002';
+  const LOGO = '0b5e54a4-0000-4000-8000-000000000003';
   const did = (table: string, method: string) =>
     (state.calls as Call[]).filter((c) => c.table === table && c.method === method).map((c) => c.args);
 
   it('stores new goal pictures, keeps used ones and deletes the rest', async () => {
-    state.images = [{ id: KEPT, png_base64: '' }, { id: OLD, png_base64: '' }];
+    state.event.goals = [{ label: 'A', total: 1, image: KEPT }, { label: 'Z', total: 9, image: OLD }];
+    state.event.design = { logo: LOGO };
     const goals = [
       { label: 'A', total: 1, image: KEPT },
       { label: 'B', total: 2, image: png(128) },
@@ -207,6 +209,39 @@ describe('controls', () => {
     expect((await put('x')).status).toBe(400);
     state.session = { streamId: 's1', role: 'mod', displayName: 'Mod' };
     expect((await put(null)).status).toBe(403);
+  });
+
+  it('stores a logo, replaces it, and keeps it when the design is reset', async () => {
+    const put = async (design: unknown) => {
+      state.calls = [];
+      const r = await putDesign(req('PUT', { eventId: E1, design }));
+      return { status: r.status, design: (did('subathon_events', 'update')[0]?.[0] as { design: unknown } | undefined)?.design };
+    };
+    const first = await put({ corners: 8, logo: png(256), logoSide: 'right' });
+    const [[[row]]] = did('subathon_images', 'insert') as [[{ id: string; event_id: string }[]]];
+    expect(row.event_id).toBe(E1);
+    expect(first.design).toMatchObject({ corners: 8, logo: row.id, logoSide: 'right' });
+    expect(did('subathon_images', 'delete')).toEqual([]);
+
+    state.event.design = { corners: 8, logo: LOGO, logoSide: 'right' };
+    expect((await put({ corners: 9, logo: LOGO })).design).toMatchObject({ corners: 9, logo: LOGO });
+    expect((await put(null)).design).toEqual({ logo: LOGO, logoSide: 'right' });
+    expect(did('subathon_images', 'delete')).toEqual([]);
+    // Someone else's picture isn't taken on, and the old logo goes.
+    expect((await put({ logo: KEPT })).design).not.toHaveProperty('logo');
+    expect(did('subathon_images', 'in')).toEqual([['id', [LOGO]]]);
+    expect(await put({ logo: png(257) })).toEqual({ status: 400, design: undefined });
+  });
+
+  it('gives a new event its own copy of the logo', async () => {
+    state.twitchUser = { id: '1', login: 'one', display_name: 'One' };
+    state.images = [{ id: LOGO, png_base64: 'AAEC' }];
+    state.events = [{ design: { corners: 9, logo: LOGO } }];
+    expect((await POST(req('POST', { title: 'Next', channels: ['one'] }))).status).toBe(200);
+    const [[[row]]] = did('subathon_images', 'insert') as [[{ id: string }[]]];
+    expect(row).toEqual({ id: expect.any(String), png_base64: 'AAEC', event_id: E1 });
+    expect(row.id).not.toBe(LOGO);
+    expect(did('subathon_events', 'insert')[0][0]).toMatchObject({ design: { corners: 9, logo: row.id } });
   });
 
   it('refuses bad input and names an unknown channel', async () => {

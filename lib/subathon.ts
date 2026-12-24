@@ -8,6 +8,7 @@ import type { supabaseAdmin } from './supabase';
 import { cleanDesign, defaultDesign } from './subathon-design';
 import {
   GOAL_IMAGE_SAVED_PX,
+  LOGO_SAVED_PX,
   MAX_EVENTS,
   MAX_SUBATHON_CHANNELS,
   newImageData,
@@ -325,15 +326,21 @@ const channelRow = (eventId: string, u: TwitchUser) => ({
 });
 
 /** Whether a decoded picture is a PNG no bigger than the control page makes. */
-function isGoalPng(png: Buffer): boolean {
+function isSmallPng(png: Buffer, maxSide: number): boolean {
   if (png.length < 24 || png.toString('latin1', 0, 8) !== '\x89PNG\r\n\x1a\n') return false;
   const side = (at: number) => png.readUInt32BE(at);
-  return side(16) >= 1 && side(16) <= GOAL_IMAGE_SAVED_PX && side(20) >= 1 && side(20) <= GOAL_IMAGE_SAVED_PX;
+  return side(16) >= 1 && side(16) <= maxSide && side(20) >= 1 && side(20) <= maxSide;
 }
 
 type ImageRow = { id: string; png_base64: string };
 
-/** Gives new pictures an id. `saved`: ids the event already has; a picture
+/** A new picture's row, from its base64. */
+function imageRow(data: string, maxSide: number): ImageRow {
+  if (!isSmallPng(Buffer.from(data, 'base64'), maxSide)) throw new SubathonError('bad-image');
+  return { id: crypto.randomUUID(), png_base64: data };
+}
+
+/** Gives new pictures an id. `saved`: ids the event's goals already have; a picture
  *  that isn't one of them was replaced in another tab, and is dropped. */
 function splitImages(goals: SubathonGoal[], saved: Set<string>): { goals: SubathonGoal[]; images: ImageRow[] } {
   const images: ImageRow[] = [];
@@ -341,10 +348,9 @@ function splitImages(goals: SubathonGoal[], saved: Set<string>): { goals: Subath
     if (!image) return { label, total };
     const data = newImageData(image);
     if (data === null) return saved.has(image) ? { label, total, image } : { label, total };
-    if (!isGoalPng(Buffer.from(data, 'base64'))) throw new SubathonError('bad-image');
-    const id = crypto.randomUUID();
-    images.push({ id, png_base64: data });
-    return { label, total, image: id };
+    const row = imageRow(data, GOAL_IMAGE_SAVED_PX);
+    images.push(row);
+    return { label, total, image: row.id };
   });
   return { goals: out, images };
 }
@@ -355,10 +361,35 @@ async function insertImages(sb: Sb, eventId: string, images: ImageRow[]): Promis
   if (error) throw new Error(error.message);
 }
 
-export async function getGoalImage(sb: Sb, id: string): Promise<Buffer | null> {
+/** Clears out pictures nothing shows anymore. */
+async function deleteImages(sb: Sb, ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  const { error } = await sb.from('subathon_images').delete().in('id', ids);
+  // Harmless leftovers: they go when the event does.
+  if (error) console.error('subathon: image cleanup failed:', error.message);
+}
+
+async function imageData(sb: Sb, id: string): Promise<string | null> {
   const { data, error } = await sb.from('subathon_images').select('png_base64').eq('id', id).maybeSingle();
   if (error) throw new Error(error.message);
-  return data ? Buffer.from(data.png_base64, 'base64') : null;
+  return data ? data.png_base64 : null;
+}
+
+export async function getImage(sb: Sb, id: string): Promise<Buffer | null> {
+  const data = await imageData(sb, id);
+  return data === null ? null : Buffer.from(data, 'base64');
+}
+
+type SavedDesign = { logo?: string; logoSide?: string } & Record<string, unknown>;
+
+/** A design for another event, with its own copy of the logo: a picture is
+ *  deleted along with the event it belongs to. */
+async function copyDesign(sb: Sb, design: SavedDesign): Promise<{ design: SavedDesign; images: ImageRow[] }> {
+  const { logo, ...rest } = design;
+  const data = logo ? await imageData(sb, logo) : null;
+  if (data === null) return { design: rest, images: [] };
+  const id = crypto.randomUUID();
+  return { design: { ...rest, logo: id }, images: [{ id, png_base64: data }] };
 }
 
 export async function createEvent(
@@ -375,11 +406,12 @@ export async function createEvent(
   if (listErr) throw new Error(listErr.message);
   if ((existing ?? []).length >= MAX_EVENTS) throw new SubathonError('too-many-events');
   // Starts as a copy of the newest event's look, then goes its own way.
-  const design = existing?.[0]?.design ?? null;
+  const newest = existing?.[0]?.design as SavedDesign | null | undefined;
+  const copy = newest ? await copyDesign(sb, newest) : { design: null, images: [] };
   const users = await Promise.all([...new Set(input.logins)].map(lookupChannel));
   const { data, error } = await sb
     .from('subathon_events')
-    .insert({ stream_id: streamId, title: input.title, goals, design, count_key: newKey(), view_key: newKey() })
+    .insert({ stream_id: streamId, title: input.title, goals, design: copy.design, count_key: newKey(), view_key: newKey() })
     .select('id')
     .single();
   if (error) throw new Error(error.message);
@@ -389,7 +421,7 @@ export async function createEvent(
   try {
     const { error: channelErr } = await sb.from('subathon_channels').insert(rows);
     if (channelErr) throw new Error(channelErr.message);
-    await insertImages(sb, data.id, images);
+    await insertImages(sb, data.id, [...images, ...copy.images]);
   } catch (err) {
     await sb.from('subathon_events').delete().eq('id', data.id);
     throw err;
@@ -418,9 +450,7 @@ export async function updateEvent(sb: Sb, streamId: string, eventId: string, cha
   }
   let unused: string[] = [];
   if (change.goals !== undefined) {
-    const { data, error } = await sb.from('subathon_images').select('id').eq('event_id', event.id);
-    if (error) throw new Error(error.message);
-    const saved = (data ?? []).map((r) => r.id as string);
+    const saved = event.goals.flatMap((g) => g.image ?? []);
     const { goals, images } = splitImages(change.goals, new Set(saved));
     await insertImages(sb, event.id, images);
     patch.goals = goals;
@@ -428,20 +458,34 @@ export async function updateEvent(sb: Sb, streamId: string, eventId: string, cha
   }
   const { error } = await sb.from('subathon_events').update(patch).eq('id', event.id);
   if (error) throw new Error(error.message);
-  if (unused.length > 0) {
-    const { error: rmErr } = await sb.from('subathon_images').delete().in('id', unused);
-    // Harmless leftovers: they go when the event does.
-    if (rmErr) console.error('subathon: image cleanup failed:', rmErr.message);
-  }
+  await deleteImages(sb, unused);
   return event.id;
 }
 
-/** Sets the design of the event's overlays, or clears it. */
+/** Sets the design of the event's overlays, or clears all but its logo. */
 export async function saveDesign(sb: Sb, streamId: string, eventId: string, raw: object | null): Promise<string> {
   const event = await requireEvent(sb, streamId, eventId);
-  const design = raw && cleanDesign(raw, eventDesign(null, await getOverlayTheme(sb, streamId)).defaultDesign);
+  const before = (event.design ?? {}) as SavedDesign;
+  let design: SavedDesign | null;
+  if (raw) {
+    const { logo, ...rest } = cleanDesign(raw, eventDesign(null, await getOverlayTheme(sb, streamId)).defaultDesign);
+    design = rest;
+    const data = logo ? newImageData(logo) : null;
+    if (data !== null) {
+      const row = imageRow(data, LOGO_SAVED_PX);
+      await insertImages(sb, event.id, [row]);
+      design.logo = row.id;
+    } else if (logo && logo === before.logo) {
+      // Any other id was replaced in another tab, or isn't this event's.
+      design.logo = logo;
+    }
+  } else {
+    // What's missing here follows the main overlay, as with no design at all.
+    design = before.logo ? { logo: before.logo, logoSide: before.logoSide } : null;
+  }
   const { error } = await sb.from('subathon_events').update({ design }).eq('id', event.id);
   if (error) throw new Error(error.message);
+  if (before.logo && before.logo !== design?.logo) await deleteImages(sb, [before.logo]);
   return event.id;
 }
 
