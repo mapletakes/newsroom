@@ -1,7 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { supabaseAdmin } from '@/lib/supabase';
-import { getApprovedSession } from '@/lib/session';
-import { sessionCanCurate } from '@/lib/curate';
+import { requireShelf } from '@/lib/shelf-access';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,26 +9,15 @@ export const dynamic = 'force-dynamic';
 // complete final order of the target block, used to renumber positions 1..N.
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const session = await getApprovedSession();
-  if (!session) return NextResponse.json({ error: 'unauthenticated' }, { status: 401 });
-  if (!(await sessionCanCurate(session))) {
-    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  }
+  const shelf = await requireShelf(id);
+  if (!shelf.ok) return shelf.response;
+  const { sb, list } = shelf;
 
   const body = await req.json().catch(() => ({}));
   const ids: string[] = Array.isArray(body.ids) ? body.ids.map(String) : [];
   const orderedIds: string[] = Array.isArray(body.orderedIds) ? body.orderedIds.map(String) : [];
   const segmentId: string | null = body.segmentId == null ? null : String(body.segmentId);
   if (ids.length === 0) return NextResponse.json({ error: 'missing ids' }, { status: 400 });
-
-  const sb = supabaseAdmin();
-  const { data: list } = await sb
-    .from('lists')
-    .select('id')
-    .eq('id', id)
-    .eq('stream_id', session.streamId)
-    .maybeSingle();
-  if (!list) return NextResponse.json({ error: 'not found' }, { status: 404 });
 
   await sb
     .from('list_items')
@@ -44,5 +31,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     ),
   );
 
+  await shelf.changed();
   return NextResponse.json({ ok: true });
 }

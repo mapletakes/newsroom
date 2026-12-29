@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { supabaseAdmin } from '@/lib/supabase';
-import { getApprovedSession, sessionLogin } from '@/lib/session';
-import { sessionCanCurate } from '@/lib/curate';
+import { sessionLogin } from '@/lib/session';
+import { requireShelf } from '@/lib/shelf-access';
 import { broadcastQueueChange } from '@/lib/realtime';
 import { nextPositionAtBottom } from '@/lib/group-position';
 
@@ -32,20 +31,9 @@ import { nextPositionAtBottom } from '@/lib/group-position';
 // editorial/risk-flagging territory) — the deck's takeaway box seeds from it.
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const session = await getApprovedSession();
-  if (!session) return NextResponse.json({ error: 'unauthenticated' }, { status: 401 });
-  if (!(await sessionCanCurate(session))) {
-    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  }
-
-  const sb = supabaseAdmin();
-  const { data: list } = await sb
-    .from('lists')
-    .select('id')
-    .eq('id', id)
-    .eq('stream_id', session.streamId)
-    .maybeSingle();
-  if (!list) return NextResponse.json({ error: 'not found' }, { status: 404 });
+  const shelf = await requireShelf(id);
+  if (!shelf.ok) return shelf.response;
+  const { sb, list, session } = shelf;
 
   const body = await req.json().catch(() => ({}));
 

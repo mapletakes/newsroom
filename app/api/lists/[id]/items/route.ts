@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { supabaseAdmin } from '@/lib/supabase';
-import { getApprovedSession, sessionLogin } from '@/lib/session';
-import { sessionCanCurate } from '@/lib/curate';
+import { sessionLogin } from '@/lib/session';
+import { requireShelf } from '@/lib/shelf-access';
 import { addUrlToList } from '@/lib/list-add';
 
 export const dynamic = 'force-dynamic';
@@ -14,20 +13,9 @@ export const dynamic = 'force-dynamic';
 // silently skipped rather than duplicated.
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const session = await getApprovedSession();
-  if (!session) return NextResponse.json({ error: 'unauthenticated' }, { status: 401 });
-  if (!(await sessionCanCurate(session))) {
-    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  }
-
-  const sb = supabaseAdmin();
-  const { data: list } = await sb
-    .from('lists')
-    .select('id')
-    .eq('id', id)
-    .eq('stream_id', session.streamId)
-    .maybeSingle();
-  if (!list) return NextResponse.json({ error: 'not found' }, { status: 404 });
+  const shelf = await requireShelf(id);
+  if (!shelf.ok) return shelf.response;
+  const { sb, list, session } = shelf;
 
   const body = await req.json().catch(() => ({}));
   const submissionIds: string[] = Array.isArray(body.submissionIds)
@@ -69,6 +57,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const order = new Map(submissionIds.map((id, i) => [id, i]));
     const ordered = (subs || []).sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
 
+    // Mod notes are written for one channel's own team, so they don't come
+    // along onto a shelf other streamers can read.
+    const { count: others } = await sb
+      .from('list_members')
+      .select('id', { count: 'exact', head: true })
+      .eq('list_id', list.id);
+    const keepNotes = !others;
+
     for (const sub of ordered) {
       if (already.has(sub.normalized_url)) { skipped++; continue; }
       already.add(sub.normalized_url);
@@ -91,7 +87,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           topics: sub.topics,
           dmca_risk: sub.dmca_risk,
           content_warning: sub.content_warning,
-          note: sub.mod_notes || null,
+          note: keepNotes ? sub.mod_notes || null : null,
           added_by: sessionLogin(session),
           position: nextPos++,
         })
@@ -108,6 +104,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
 
   await sb.from('lists').update({ updated_at: new Date().toISOString() }).eq('id', list.id);
+
+  if (added > 0) await shelf.changed();
 
   let item = null;
   if (firstAddedId) {

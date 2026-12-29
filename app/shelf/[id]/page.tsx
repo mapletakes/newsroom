@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation';
 import { getSession } from '@/lib/session';
 import { supabaseAdmin } from '@/lib/supabase';
 import { isAdmin } from '@/lib/admin';
-import { canMemberCurate } from '@/lib/curate';
+import { getShelfAccess } from '@/lib/shelf-access';
 import { StreamTheme } from '@/components/StreamTheme';
 import { ShelfDetailView } from './ShelfDetailView';
 
@@ -17,15 +17,8 @@ export default async function ShelfDetailPage({ params }: { params: Promise<{ id
   const { data: stream } = await sb.from('streams').select('approved, twitch_user_id').eq('id', session.streamId).maybeSingle();
   if (stream?.approved === false) redirect('/blocked');
 
-  const { data: shelf } = await sb
-    .from('lists')
-    .select('id')
-    .eq('id', id)
-    .eq('stream_id', session.streamId)
-    .maybeSingle();
-  if (!shelf) redirect('/shelf');
-
-  const canCurate = session.role === 'streamer' || (await canMemberCurate(session.streamId, session.twitchUserId));
+  const access = await getShelfAccess(sb, session, id);
+  if (!access) redirect('/shelf');
 
   return (
     <>
@@ -37,7 +30,8 @@ export default async function ShelfDetailPage({ params }: { params: Promise<{ id
         isAdmin={isAdmin(session.twitchUserId)}
         chatEnabled={!!stream?.twitch_user_id}
         isMod={session.role === 'mod'}
-        canCurate={canCurate}
+        canCurate={access.canEdit}
+        sharedWithMe={access.role === 'member'}
       />
     </>
   );

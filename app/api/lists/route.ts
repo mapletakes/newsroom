@@ -2,10 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import { getSession, getApprovedSession } from '@/lib/session';
 import { sessionCanCurate } from '@/lib/curate';
+import { shelvesSharedWith } from '@/lib/shelf-access';
 
 export const dynamic = 'force-dynamic';
 
-// GET — list this stream's shelf, newest-position-first, with item counts.
+// GET — list this stream's shelf, newest-position-first, with item counts,
+// plus (`shared`) the shelves other streamers have invited them to.
 export async function GET() {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: 'unauthenticated' }, { status: 401 });
@@ -32,6 +34,7 @@ export async function GET() {
 
   return NextResponse.json({
     lists: (lists || []).map((l) => ({ ...l, item_count: counts[l.id] || 0 })),
+    shared: await shelvesSharedWith(sb, session),
   });
 }
 

@@ -36,9 +36,13 @@ export const CHANNEL_MODULES = [
   { key: 'raids_enabled', label: 'Raids', blurb: 'Log of raids in and out, for the streamer and mods' },
   { key: 'stream_control_enabled', label: 'Stream control', blurb: 'Permitted mods switch Streamlabs scenes and show/hide sources' },
   { key: 'subathon_enabled', label: 'Events', blurb: 'Combined sub and gift-sub counters across several channels, for subathons and other events' },
+  { key: 'shared_shelves_enabled', label: 'Shared shelves', blurb: 'Invite other streamers to edit a shelf and watch its videos in sync' },
 ] as const;
 
 export type ChannelModuleKey = (typeof CHANNEL_MODULES)[number]['key'];
+
+// Modules that work without a linked Twitch channel.
+export const NO_CHAT_MODULES: ReadonlySet<ChannelModuleKey> = new Set(['shared_shelves_enabled']);
 
 // `flag` arrives over the wire as a plain string and lands in an `update()`
 // column name — this is the allowlist check that keeps it from being one.

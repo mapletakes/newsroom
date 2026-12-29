@@ -83,6 +83,9 @@ const LIMITS = {
   // reporting at most every second while subs pour in. A refused report is
   // kept and resent, so this delays a count rather than losing it.
   subathon: { max: 400, seconds: 60, local: true },
+  // Watching a shelf together, per person: a check-in every 10s per open tab,
+  // plus one request for every play, pause or seek by anyone in it.
+  watch: { max: 180, seconds: 60, local: true },
   // !enter: entries are already deduped by the DB's unique(raffle_id,
   // chatter_login) — a repeat !enter from the same person is a harmless
   // no-op insert, not a queue someone can flood. This is defense-in-depth

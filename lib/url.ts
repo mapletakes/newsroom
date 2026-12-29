@@ -236,6 +236,7 @@ export function extractYouTubeId(url: string): string | null {
     if (h === 'youtu.be') return u.pathname.slice(1) || null;
     if (u.pathname.startsWith('/shorts/')) return u.pathname.split('/')[2] || null;
     if (u.pathname.startsWith('/watch')) return u.searchParams.get('v');
+    if (u.pathname.startsWith('/live/')) return u.pathname.split('/')[2] || null;
     if (u.pathname.startsWith('/embed/')) return u.pathname.split('/')[2] || null;
     return null;
   } catch { return null; }

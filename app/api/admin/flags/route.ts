@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import { getSession } from '@/lib/session';
-import { isAdmin, isChannelModuleKey } from '@/lib/admin';
+import { isAdmin, isChannelModuleKey, NO_CHAT_MODULES } from '@/lib/admin';
 import { streamHasChat } from '@/lib/chat';
 import { logAdminAction } from '@/lib/audit';
 import { connectSuspiciousLog, disconnectSuspiciousLog, type SuspiciousLogStatus } from '@/lib/suspicious-log';
@@ -30,7 +30,7 @@ export async function POST(req: NextRequest) {
   if (!streamId) return NextResponse.json({ error: 'missing streamId' }, { status: 400 });
   if (!isChannelModuleKey(flag)) return NextResponse.json({ error: 'unknown flag' }, { status: 400 });
 
-  if (enabled && !(await streamHasChat(streamId))) {
+  if (enabled && !NO_CHAT_MODULES.has(flag) && !(await streamHasChat(streamId))) {
     return NextResponse.json({ error: 'This channel has no linked Twitch account; chat modules need one.' }, { status: 409 });
   }
 

@@ -104,3 +104,16 @@ export function broadcastRaidsChange(streamId: string): Promise<void> {
 export function broadcastSubathonChange(eventId: string): Promise<void> {
   return broadcastChange(`subathon:${eventId}`, eventId);
 }
+
+/** Pings `shelf:${listId}` — everyone with that shelf open refetches it. Only
+ *  sent for shelves that can be shared. */
+export function broadcastShelfChange(listId: string): Promise<void> {
+  return broadcastChange(`shelf:${listId}`, listId);
+}
+
+/** Pings `watch:${listId}` — open Watch pages ask again where the shared video
+ *  is and who is watching. Never carries the command itself: see
+ *  app/api/lists/[id]/watch. */
+export function broadcastWatchChange(listId: string): Promise<void> {
+  return broadcastChange(`watch:${listId}`, listId);
+}

@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ShelfDetailView } from './ShelfDetailView';
 
@@ -139,5 +140,38 @@ describe('ShelfDetailView — ungrouped send to deck', () => {
         body: { itemIds: ['item-c'], segmentId: 'deck-seg-1' },
       });
     });
+  });
+});
+
+describe('ShelfDetailView — notes', () => {
+  it('keeps the spaces typed into a note, and saves it once', async () => {
+    mockApi();
+    const user = userEvent.setup();
+    renderShelf();
+
+    // By text: each card is itself a "button" (for dragging) whose name includes this.
+    await user.click((await screen.findAllByText('+ add note'))[0]);
+    await user.type(screen.getByPlaceholderText(/why this/i), 'my angle here{Enter}');
+
+    await waitFor(() => {
+      const saves = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PATCH');
+      expect(saves.map(([, init]) => JSON.parse(init!.body as string))).toEqual([{ note: 'my angle here' }]);
+    });
+  });
+
+  it('says so when a change could not be saved, and brings the item back', async () => {
+    mockApi();
+    const working = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((input, init) =>
+      init?.method === 'DELETE' ? Promise.resolve(new Response('{}', { status: 500 })) : working(input, init));
+    const failed = vi.spyOn(toast, 'error');
+    const user = userEvent.setup();
+    renderShelf();
+
+    await screen.findByText('Loose item');
+    await user.click(screen.getAllByLabelText('Remove from shelf')[0]);
+
+    await waitFor(() => expect(failed).toHaveBeenCalledWith('That change was not saved'));
+    expect(screen.getAllByLabelText('Remove from shelf')).toHaveLength(3);
   });
 });

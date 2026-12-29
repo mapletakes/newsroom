@@ -41,11 +41,14 @@ type ShelfSummary = {
   item_count: number;
 };
 
-async function fetchShelves(): Promise<ShelfSummary[]> {
+type SharedShelf = { id: string; name: string; owner: string; updated_at: string };
+type Shelves = { own: ShelfSummary[]; shared: SharedShelf[] };
+
+async function fetchShelves(): Promise<Shelves> {
   const r = await fetch('/api/lists');
   if (!r.ok) throw new Error('Failed to load the shelf');
   const data = await r.json();
-  return data.lists || [];
+  return { own: data.lists || [], shared: data.shared || [] };
 }
 
 function SortableShelfRow({
@@ -122,7 +125,10 @@ export function ShelfView({
   const queryClient = useQueryClient();
   const shelvesKey = queryKeys.shelves();
   const { data, isPending } = useQuery({ queryKey: shelvesKey, queryFn: fetchShelves });
-  const shelves = data ?? [];
+  const shelves = data?.own ?? [];
+  const shared = data?.shared ?? [];
+  const setOwn = (change: (own: ShelfSummary[]) => ShelfSummary[]) =>
+    queryClient.setQueryData<Shelves>(shelvesKey, (prev) => ({ own: change(prev?.own ?? []), shared: prev?.shared ?? [] }));
   const [newName, setNewName] = useState('');
   const { confirm, confirmDialog } = useConfirm();
 
@@ -138,7 +144,7 @@ export function ShelfView({
       return d.list;
     },
     onSuccess: (created) => {
-      queryClient.setQueryData<ShelfSummary[]>(shelvesKey, (prev = []) => [created, ...prev]);
+      setOwn((own) => [created, ...own]);
       setNewName('');
     },
     onError: () => toast.error('Failed to create shelf'),
@@ -151,8 +157,8 @@ export function ShelfView({
     },
     onMutate: async (id) => {
       await queryClient.cancelQueries({ queryKey: shelvesKey });
-      const previous = queryClient.getQueryData<ShelfSummary[]>(shelvesKey);
-      queryClient.setQueryData<ShelfSummary[]>(shelvesKey, (prev = []) => prev.filter((s) => s.id !== id));
+      const previous = queryClient.getQueryData<Shelves>(shelvesKey);
+      setOwn((own) => own.filter((s) => s.id !== id));
       return { previous };
     },
     onError: (_err, _id, context) => {
@@ -200,7 +206,7 @@ export function ShelfView({
     const newIndex = shelves.findIndex((s) => s.id === over.id);
     if (oldIndex < 0 || newIndex < 0) return;
     const reordered = arrayMove(shelves, oldIndex, newIndex);
-    queryClient.setQueryData(shelvesKey, reordered);
+    setOwn(() => reordered);
     reorderMutation.mutate(reordered.map((s) => s.id));
   };
 
@@ -275,6 +281,24 @@ export function ShelfView({
               </div>
             </SortableContext>
           </DndContext>
+        )}
+
+        {shared.length > 0 && (
+          <section className="mt-10">
+            <h2 className="font-display text-xl font-bold mb-3">Shared with me</h2>
+            <div className="space-y-2">
+              {shared.map((s) => (
+                <Link key={s.id} href={`/shelf/${s.id}`} className="block">
+                  <Card className="p-4 hover:border-ink">
+                    <div className="font-display text-lg font-bold leading-tight truncate">{s.name}</div>
+                    <div className="font-mono text-xs text-ink/50 mt-0.5">
+                      {s.owner}&rsquo;s shelf · updated {relativeTime(s.updated_at)}
+                    </div>
+                  </Card>
+                </Link>
+              ))}
+            </div>
+          </section>
         )}
       </main>
     </div>

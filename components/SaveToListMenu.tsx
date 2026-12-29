@@ -11,7 +11,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { toast } from 'sonner';
 
-type ShelfSummary = { id: string; name: string };
+type ShelfSummary = { id: string; name: string; owner?: string };
 
 export type SaveResult = { ok: boolean; added?: number; skipped?: number; error?: string };
 
@@ -35,7 +35,7 @@ export function SaveToListMenu({ trigger, onSave, defaultNewName = '' }: {
     if (!open) return;
     fetch('/api/lists')
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => { if (d) setShelves(d.lists || []); });
+      .then((d) => { if (d) setShelves([...(d.lists || []), ...(d.shared || [])]); });
   }, [open]);
 
   const finishSave = async (listId: string, label: string) => {
@@ -74,6 +74,7 @@ export function SaveToListMenu({ trigger, onSave, defaultNewName = '' }: {
           shelves.map((s) => (
             <DropdownMenuItem key={s.id} onSelect={() => finishSave(s.id, s.name)}>
               {s.name}
+              {s.owner && <span className="text-ink/50"> · {s.owner}&rsquo;s</span>}
             </DropdownMenuItem>
           ))
         )}

@@ -113,6 +113,12 @@ export default function PrivacyPage() {
             when. We don&apos;t store who received a gift sub, and other chat messages are ignored.
             The overlay shows totals only.
           </li>
+          <li>
+            <strong>Shared shelves:</strong> when a streamer invites another to a shelf, we keep which
+            channels are on it. Everyone on it can see each other&apos;s channel names, everything on
+            the shelf including notes, and who added each item. While someone has a shelf&apos;s Watch
+            page open, the others there see their name and when they play, pause or skip.
+          </li>
         </ul>
         <p><strong>From the links themselves:</strong></p>
         <ul>

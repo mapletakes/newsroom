@@ -2,7 +2,7 @@
 
 // One shelf item row — mirrors the deck's SortableQueueItem, minus the
 // active-item highlighting (a shelf has no "now playing" concept). Owns its
-// own local note-editing state (showNote/note); everything else comes in as
+// own local note-editing state (addingNote/draft); everything else comes in as
 // props. Split out of ShelfDetailView.tsx as a structural move only, no
 // rendered output changed.
 
@@ -40,6 +40,8 @@ export type ShelfItem = {
   segment_id: string | null;
   position: number | null;
   created_at: string;
+  /** Set once it's been watched together, or marked by hand. */
+  watched_at?: string | null;
 };
 
 export function SortableItemRow({
@@ -60,8 +62,15 @@ export function SortableItemRow({
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: item.id });
   const style = { transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0 : 1 };
 
-  const [showNote, setShowNote] = useState(!!item.note);
-  const [note, setNote] = useState(item.note || '');
+  const [addingNote, setAddingNote] = useState(false);
+  const showNote = addingNote || !!item.note;
+  // Only what's being typed right now. Otherwise the saved note shows, so
+  // someone else's edit appears, and leaving the box can't undo it.
+  const [draft, setDraft] = useState<string | null>(null);
+  const commitNote = () => {
+    if (draft !== null && draft !== (item.note || '')) onNoteCommit(draft);
+    setDraft(null);
+  };
 
   return (
     <div ref={setNodeRef} style={style}>
@@ -82,6 +91,7 @@ export function SortableItemRow({
           <div className="flex items-center gap-2 mb-1 flex-wrap font-mono text-xs uppercase tracking-widest">
             <Badge variant="outline">{item.kind.replace('_', ' ')}</Badge>
             {item.duration_seconds ? <span className="text-ink/60">{formatDuration(item.duration_seconds)}</span> : null}
+            {item.watched_at && <Badge variant="outline">✓ watched</Badge>}
             {item.credibility_tag && <Badge variant="outline">{item.credibility_tag}</Badge>}
             {item.dmca_risk === 'high' && <span className="text-rust font-bold">⚠ high DMCA risk</span>}
             {item.dmca_risk === 'medium' && <span className="text-ochre">◐ medium DMCA risk</span>}
@@ -112,10 +122,16 @@ export function SortableItemRow({
           )}
           {showNote ? (
             <Input
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              onBlur={() => onNoteCommit(note)}
-              onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+              value={draft ?? item.note ?? ''}
+              onChange={(e) => setDraft(e.target.value)}
+              onBlur={commitNote}
+              onKeyDown={(e) => {
+                // The whole card listens for drags, and would take the space
+                // bar (and selecting text) as picking it up.
+                e.stopPropagation();
+                if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
               placeholder="Why this? What's the angle?"
               className="w-full text-xs mb-2"
               disabled={!canCurate}
@@ -128,7 +144,7 @@ export function SortableItemRow({
             {canCurate && <SendToDeckMenu segments={deckSegments} onSend={onSend} size="xs" />}
             {canCurate && !showNote && (
               <button
-                onClick={() => setShowNote(true)}
+                onClick={() => setAddingNote(true)}
                 className="font-mono text-xs uppercase tracking-widest text-ink/50 hover:text-ink"
               >
                 + add note

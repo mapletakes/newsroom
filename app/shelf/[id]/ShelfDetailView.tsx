@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AppHeader } from '@/components/AppHeader';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SimpleTooltip } from '@/components/ui/tooltip';
@@ -35,17 +35,9 @@ import {
 import { SendToDeckMenu, type DeckSegment } from './SendToDeckMenu';
 import { type ShelfItem } from './SortableItemRow';
 import { ShelfSegmentBlock } from './ShelfSegmentBlock';
-
-type ShelfSegment = { id: string; name: string; position: number };
-type ShelfMeta = { id: string; name: string; share_token: string | null; ungrouped_position: number };
-type ShelfData = { list: ShelfMeta; items: ShelfItem[]; segments: ShelfSegment[] };
-
-async function fetchShelf(shelfId: string): Promise<ShelfData> {
-  const r = await fetch(`/api/lists/${shelfId}`);
-  if (!r.ok) throw new Error('Failed to load shelf');
-  const data = await r.json();
-  return { list: data.list, items: data.items || [], segments: data.segments || [] };
-}
+import { ShelfPeople } from './ShelfPeople';
+import { useRealtimeChannel } from '@/lib/use-realtime-channel';
+import { fetchShelf, save, ShelfGone, SHELF_WRITE, type ShelfData, type ShelfSegment } from './shelf-query';
 
 // queryKeys.segments is shared with the deck and mod view, so fetch the shared
 // shape and narrow it with select rather than caching a list of our own.
@@ -59,6 +51,7 @@ export function ShelfDetailView({
   chatEnabled = true,
   isMod = false,
   canCurate = false,
+  sharedWithMe = false,
 }: {
   shelfId: string;
   streamId: string;
@@ -68,19 +61,22 @@ export function ShelfDetailView({
   chatEnabled?: boolean;
   isMod?: boolean;
   canCurate?: boolean;
+  /** Another streamer's shelf that this one was invited to. */
+  sharedWithMe?: boolean;
 }) {
   const queryClient = useQueryClient();
   const shelfKey = queryKeys.shelf(shelfId);
   const { confirm, confirmDialog } = useConfirm();
 
-  // A slow backstop poll is enough here — no realtime channel for the shelf
-  // (lower-urgency surface than the live queue). refetchIntervalInBackground
+  // The slow poll is all an ordinary shelf needs; shared ones also refetch on
+  // realtime pings (below). refetchIntervalInBackground
   // defaults to false, so this already pauses while the tab is hidden, same
   // as the hand-rolled useVisiblePoll it replaces.
-  const { data, isPending } = useQuery({
+  const { data, isPending, error } = useQuery({
     queryKey: shelfKey,
     queryFn: () => fetchShelf(shelfId),
     refetchInterval: 30000,
+    retry: (n, err) => !(err instanceof ShelfGone) && n < 3,
   });
   const shelf = data?.list ?? null;
   const items = useMemo(() => data?.items ?? [], [data]);
@@ -106,9 +102,16 @@ export function ShelfDetailView({
 
   const [addUrl, setAddUrl] = useState('');
 
+  // The edit is already on screen, so put back what's really saved.
+  const notSaved = () => {
+    toast.error('That change was not saved');
+    void queryClient.invalidateQueries({ queryKey: shelfKey });
+  };
+
   const renameMutation = useMutation({
+    mutationKey: SHELF_WRITE,
     mutationFn: async (newName: string) => {
-      await fetch(`/api/lists/${shelfId}`, {
+      await save(`/api/lists/${shelfId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: newName }),
@@ -118,6 +121,7 @@ export function ShelfDetailView({
       queryClient.setQueryData<ShelfData>(shelfKey, (prev) =>
         prev ? { ...prev, list: { ...prev.list, name: newName } } : prev);
     },
+    onError: notSaved,
   });
 
   const commitName = () => {
@@ -160,8 +164,9 @@ export function ShelfDetailView({
   };
 
   const removeItemMutation = useMutation({
+    mutationKey: SHELF_WRITE,
     mutationFn: async (id: string) => {
-      await fetch(`/api/lists/${shelfId}/items/${id}`, { method: 'DELETE' });
+      await save(`/api/lists/${shelfId}/items/${id}`, { method: 'DELETE' });
     },
     onMutate: async (id) => {
       await queryClient.cancelQueries({ queryKey: shelfKey });
@@ -172,18 +177,25 @@ export function ShelfDetailView({
     },
     onError: (_err, _id, context) => {
       if (context?.previous) queryClient.setQueryData(shelfKey, context.previous);
+      notSaved();
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: shelfKey }),
   });
 
   const noteMutation = useMutation({
+    mutationKey: SHELF_WRITE,
     mutationFn: async ({ id, note }: { id: string; note: string }) => {
-      await fetch(`/api/lists/${shelfId}/items/${id}`, {
+      await save(`/api/lists/${shelfId}/items/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ note: note || null }),
       });
     },
+    onMutate: ({ id, note }) => {
+      queryClient.setQueryData<ShelfData>(shelfKey, (prev) =>
+        prev ? { ...prev, items: prev.items.map((i) => (i.id === id ? { ...i, note: note || null } : i)) } : prev);
+    },
+    onError: notSaved,
   });
 
   const sendToDeckMutation = useMutation({
@@ -324,28 +336,33 @@ export function ShelfDetailView({
   // Renumbers positions for whichever ids are passed — same-block reorder
   // just passes that block's own items, so this needs no grouping awareness.
   const reorderMutation = useMutation({
+    mutationKey: SHELF_WRITE,
     mutationFn: async (ids: string[]) => {
-      await fetch(`/api/lists/${shelfId}/items/reorder`, {
+      await save(`/api/lists/${shelfId}/items/reorder`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids }),
       });
     },
+    onError: notSaved,
   });
 
   // Cross-block move: reassigns segment_id for the moved item and renumbers
   // the full target block.
   const moveItemMutation = useMutation({
+    mutationKey: SHELF_WRITE,
     mutationFn: async (vars: { ids: string[]; segmentId: string | null; orderedIds: string[] }) => {
-      await fetch(`/api/lists/${shelfId}/items/move`, {
+      await save(`/api/lists/${shelfId}/items/move`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(vars),
       });
     },
+    onError: notSaved,
   });
 
   const addSegmentMutation = useMutation({
+    mutationKey: SHELF_WRITE,
     mutationFn: async () => {
       const r = await fetch(`/api/lists/${shelfId}/segments`, {
         method: 'POST',
@@ -363,13 +380,15 @@ export function ShelfDetailView({
   });
 
   const renameSegmentMutation = useMutation({
+    mutationKey: SHELF_WRITE,
     mutationFn: async (vars: { id: string; name: string }) => {
-      await fetch(`/api/lists/${shelfId}/segments`, {
+      await save(`/api/lists/${shelfId}/segments`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(vars),
       });
     },
+    onError: notSaved,
   });
 
   const renameSegmentLocal = (id: string, name: string) => setEditingSegment({ id, name });
@@ -384,14 +403,16 @@ export function ShelfDetailView({
   };
 
   const deleteSegmentMutation = useMutation({
+    mutationKey: SHELF_WRITE,
     mutationFn: async (id: string) => {
-      await fetch(`/api/lists/${shelfId}/segments`, {
+      await save(`/api/lists/${shelfId}/segments`, {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id }),
       });
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: shelfKey }),
+    onError: notSaved,
   });
 
   const deleteSegment = async (id: string) => {
@@ -407,13 +428,15 @@ export function ShelfDetailView({
   };
 
   const reorderSegmentsMutation = useMutation({
+    mutationKey: SHELF_WRITE,
     mutationFn: async (ids: string[]) => {
-      await fetch(`/api/lists/${shelfId}/segments/reorder`, {
+      await save(`/api/lists/${shelfId}/segments/reorder`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids }),
       });
     },
+    onError: notSaved,
   });
 
   // --- Block derivation (mirrors DeckView's blocks/containerOf/containerItems) ---
@@ -451,6 +474,18 @@ export function ShelfDetailView({
 
   // --- Drag and drop (two-level: blocks, then items within/across blocks) ---
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
+
+  // Someone else changed the shelf. Refetching in the middle of our own drag or
+  // unsaved edit would snap things back, so hold it until that's done.
+  const [stale, setStale] = useState(false);
+  useRealtimeChannel(data?.access?.sharing ? `shelf:${shelfId}` : null, () => setStale(true));
+  const busy = useIsMutating({ mutationKey: SHELF_WRITE }) > 0 || activeDragId !== null;
+  useEffect(() => {
+    if (!stale || busy) return;
+    setStale(false);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.shelf(shelfId) });
+  }, [stale, busy, queryClient, shelfId]);
+
   const [overContainer, setOverContainer] = useState<string | null>(null);
 
   const sensors = useSensors(
@@ -564,6 +599,16 @@ export function ShelfDetailView({
   const activeDragBlock = draggingBlock ? blocks.find((b) => b.id === activeDragId) || null : null;
   const draggingSourceContainer = activeDragItem ? containerOf(activeDragItem.id) : null;
 
+  if (error instanceof ShelfGone) {
+    return (
+      <main className="min-h-screen px-6 py-24 text-center">
+        <p className="font-display text-3xl mb-3">You can&apos;t open this shelf anymore.</p>
+        <p className="text-ink/60 mb-6">It was deleted, or its owner stopped sharing it with you.</p>
+        <Link href="/shelf" className="underline hover:text-rust">Back to The Shelf</Link>
+      </main>
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col">
       {confirmDialog}
@@ -598,7 +643,7 @@ export function ShelfDetailView({
             ) : (
               <h1 className="font-display text-3xl font-bold">{name}</h1>
             )}
-            {canCurate && (
+            {canCurate && !sharedWithMe && (
               <button onClick={deleteShelf} className="shrink-0 font-mono text-xs uppercase tracking-widest text-ink/40 hover:text-rust">
                 Delete shelf
               </button>
@@ -610,6 +655,11 @@ export function ShelfDetailView({
           <span className="font-mono text-xs uppercase tracking-widest text-ink/60">
             {items.length} item{items.length === 1 ? '' : 's'}
           </span>
+          {canCurate && data?.access?.sharing && (
+            <Link href={`/shelf/${shelfId}/watch`} className={buttonVariants({ variant: 'moss', size: 'sm' })}>
+              Watch together
+            </Link>
+          )}
           {canCurate && items.length > 0 && (
             <SendToDeckMenu segments={deckSegments} onSend={(seg, label) => sendToDeck(null, seg, label)} label="Send all to deck" />
           )}
@@ -627,7 +677,18 @@ export function ShelfDetailView({
           )}
         </div>
 
-        {canCurate && (
+        {data?.access?.sharing && (
+          <ShelfPeople
+            shelfId={shelfId}
+            role={data.access.role}
+            canInvite={data.access.canInvite}
+            owner={data.owner ?? null}
+            members={data.members ?? []}
+            inviteToken={data.inviteToken ?? null}
+          />
+        )}
+
+        {canCurate && !sharedWithMe && (
           <div className="flex items-center gap-2 mb-6 flex-wrap">
             {shelf?.share_token ? (
               <>
@@ -636,14 +697,14 @@ export function ShelfDetailView({
                   value={shareUrl}
                   onFocus={(e) => e.currentTarget.select()}
                   className="flex-1 min-w-0 text-xs bg-ink/10 border-ink/20"
-                  aria-label="Share link"
+                  aria-label="Read-only link"
                 />
                 <Button variant="outline" size="sm" onClick={copyShareLink}>{copied ? 'Copied!' : 'Copy link'}</Button>
                 <Button variant="outlineDestructive" size="sm" onClick={revokeShareLink}>Revoke</Button>
               </>
             ) : (
               <Button variant="outline" size="sm" onClick={() => shareMutation.mutate()} disabled={shareMutation.isPending}>
-                {shareMutation.isPending ? '…' : 'Share with another streamer…'}
+                {shareMutation.isPending ? '…' : 'Share a read-only copy…'}
               </Button>
             )}
           </div>
