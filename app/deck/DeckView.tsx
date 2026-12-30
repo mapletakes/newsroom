@@ -7,6 +7,7 @@ import type { Submission } from '@/components/SubmissionCard';
 import { formatDuration, kindCategory, type KindCategory } from '@/lib/url';
 import { positionsFromOrder, insertAtIndex, isSameOrder, byPosition } from '@/lib/reorder';
 import { queryKeys } from '@/lib/query-keys';
+import { resolveTitle } from '@/lib/title-override';
 import { fetchSegmentsData, type SegmentsData } from '@/lib/segments-query';
 import { QuickLinksDrawer } from './QuickLinksDrawer';
 import { QuestionsPanel } from '@/components/QuestionsPanel';
@@ -653,6 +654,20 @@ export function DeckView({
   // Post "Watching: <title> <url>" to the streamer's chat for pinning.
   const announce = async () => {
     if (!active || announcingRef.current) return;
+    // A curating mod's selection can be a private preview, or have fallen
+    // behind the streamer's, and the message says "Watching: …" to the whole
+    // chat — so check before posting something that isn't what's on air.
+    const nowPlayingId = queueData?.nowPlayingId ?? null;
+    if (curateOnly && active.id !== nowPlayingId) {
+      const onAir = queue.find((s) => s.id === nowPlayingId);
+      if (!(await confirm({
+        title: 'Post an item that isn’t on air?',
+        description: `Chat will see “Watching: ${resolveTitle(active) || active.url}”. ${
+          onAir ? `On air right now: “${resolveTitle(onAir) || onAir.url}”.` : 'Nothing in the deck is on air right now.'
+        }`,
+        confirmText: 'Post anyway',
+      }))) return;
+    }
     announcingRef.current = true;
     const id = toast.loading('Posting to chat…');
     try {

@@ -1,18 +1,28 @@
 'use client';
 
-// Small clipboard-copy button, used next to the "on air" item's URL. Fully
-// self-contained. Split out of ModView.tsx as a structural move only, no
+// Small clipboard-copy button, used next to the "on air" item's URL and on
+// the deck for curating mods. Fully self-contained. Split out of ModView.tsx as a structural move only, no
 // rendered output changed.
 
 import { useState } from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, type ButtonProps } from '@/components/ui/button';
 
-export function CopyButton({ value, label = 'Copy', className = '' }: { value: string; label?: string; className?: string }) {
+export function CopyButton({
+  value,
+  label = 'Copy',
+  className = '',
+  size = 'xs',
+}: {
+  value: string;
+  label?: string;
+  className?: string;
+  size?: ButtonProps['size'];
+}) {
   const [copied, setCopied] = useState(false);
   return (
     <Button
       variant="outline"
-      size="xs"
+      size={size}
       className={`shrink-0 text-xs ${className}`}
       onClick={async () => {
         try {

@@ -478,6 +478,64 @@ describe('DeckView — no linked Twitch channel', () => {
   });
 });
 
+describe('DeckView — chat posting for a curating mod', () => {
+  afterEach(() => {
+    cleanup();
+    toast.dismiss();
+    vi.unstubAllGlobals();
+  });
+
+  const OTHER = { ...SUB, id: 'sub-2', title: 'A second story further down the deck', position: 2 };
+
+  function install() {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      void init;
+      const url = String(input);
+      if (url.startsWith('/api/queue')) {
+        return jsonResponse({
+          submissions: [SUB, OTHER],
+          nowPlaying: { id: SUB.id },
+          counts: { pending: 0, approved: 2, played: 0, rejected: 0, total: 2 },
+        });
+      }
+      if (url.startsWith('/api/segments')) return jsonResponse({ segments: [], ungroupedPosition: 0 });
+      return jsonResponse({ ok: true });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return () =>
+      fetchMock.mock.calls
+        .filter(([u]) => String(u) === '/api/deck/announce')
+        .map(([, init]) => JSON.parse(String(init?.body)));
+  }
+
+  it('posts the on-air item straight away, and offers its link to copy', async () => {
+    const posts = install();
+    const user = userEvent.setup();
+    renderDeck({ curateOnly: true });
+
+    await user.click(await screen.findByText('Post to chat'));
+    await waitFor(() => expect(posts()).toEqual([{ id: SUB.id, pin: false }]));
+    await user.click(screen.getByText('Copy link'));
+    expect(await navigator.clipboard.readText()).toBe(SUB.url);
+  });
+
+  it('asks before posting an item the mod is only previewing', async () => {
+    const posts = install();
+    const user = userEvent.setup();
+    renderDeck({ curateOnly: true });
+
+    await user.click(await screen.findByText(OTHER.title));
+    await screen.findByRole('heading', { name: OTHER.title });
+    await user.click(screen.getByText('Post to chat'));
+    await user.click(await screen.findByText('Cancel'));
+    expect(posts()).toEqual([]);
+
+    await user.click(screen.getByText('Post to chat'));
+    await user.click(await screen.findByText('Post anyway'));
+    await waitFor(() => expect(posts()).toEqual([{ id: OTHER.id, pin: false }]));
+  });
+});
+
 describe('DeckView — stream control links', () => {
   afterEach(() => {
     cleanup();

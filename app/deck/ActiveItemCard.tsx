@@ -10,7 +10,8 @@
 
 import { thumbSrc } from '@/lib/thumb';
 import type { Submission } from '@/components/SubmissionCard';
-import { extractYouTubeId, formatDuration, formatDate, formatClock } from '@/lib/url';
+import { extractYouTubeId, formatDuration, formatDate, formatClock, sanitizeShareUrl } from '@/lib/url';
+import { CopyButton } from '@/app/mod/CopyButton';
 import { ArchiveButton } from '@/components/ArchiveButton';
 import { Icon } from '@/components/ui/icon';
 import { SaveToListMenu } from '@/components/SaveToListMenu';
@@ -213,6 +214,17 @@ export function ActiveItemCard({
         <a href={active.url} target="_blank" rel="noreferrer" className={buttonVariants()} onClick={onOpenSource}>
           Open source ↗
         </a>
+        {/* Same link the mod view's on-air bar copies, so a curating mod
+            never has to leave the deck to paste it into chat by hand. */}
+        {curateOnly && (
+          <CopyButton
+            key={active.id}
+            value={sanitizeShareUrl(active.url)}
+            label="Copy link"
+            size="default"
+            className="text-sm"
+          />
+        )}
         {!curateOnly && (
           <Button variant="moss" onClick={onMarkPlayed}>
             ✓ Played — next
@@ -227,7 +239,7 @@ export function ActiveItemCard({
           <Icon name="remove" className="text-base" />
           Remove
         </Button>
-        {!curateOnly && chatEnabled && (
+        {chatEnabled && (
           <>
             <Button
               variant="outline"

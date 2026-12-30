@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import type { Submission } from '@/components/SubmissionCard';
-import { formatClock, formatDuration, kindTint } from '@/lib/url';
+import { formatClock, formatDuration, kindTint, sanitizeShareUrl } from '@/lib/url';
+import { CopyButton } from '@/app/mod/CopyButton';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -488,15 +489,25 @@ export function DeckMobile({
               </p>
             )}
 
-            <a
-              href={active.url}
-              target="_blank"
-              rel="noreferrer"
-              onClick={onOpenSource}
-              className="inline-flex items-center min-h-[44px] font-mono text-xs uppercase tracking-widest underline"
-            >
-              Open source ↗
-            </a>
+            <div className="flex items-center gap-4">
+              <a
+                href={active.url}
+                target="_blank"
+                rel="noreferrer"
+                onClick={onOpenSource}
+                className="inline-flex items-center min-h-[44px] font-mono text-xs uppercase tracking-widest underline"
+              >
+                Open source ↗
+              </a>
+              {curateOnly && (
+                <CopyButton
+                  key={active.id}
+                  value={sanitizeShareUrl(active.url)}
+                  label="Copy link"
+                  className="min-h-[44px] px-3"
+                />
+              )}
+            </div>
           </>
         )}
 
@@ -556,7 +567,7 @@ export function DeckMobile({
               Skip
             </Button>
           )}
-          {!curateOnly && chatEnabled && (
+          {chatEnabled && (
             <Button
               variant="outline"
               onClick={onAnnounce}
